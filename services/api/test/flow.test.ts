@@ -8,6 +8,7 @@ import { setWants } from "../src/services/listings";
 import { acceptOffer, createOfferFromOption, declineOffer, getOfferForTrader, listOffersForTrader } from "../src/services/offers";
 import { listNotifications } from "../src/services/notifications";
 import { MockValuationProvider } from "../src/valuation/mock";
+import { sharedCustody } from "./helpers/custody";
 import { PNG, makeCtx, multipartBody, publish, trader } from "./helpers/fixtures";
 import type { AppContext } from "../src/context";
 
@@ -277,7 +278,8 @@ describe("offers", () => {
   it("re-ranks existing open offers without losing an acceptance", async () => {
     const s = await shared();
     const [first] = await listOffersForTrader(ctx, s.A, "open");
-    await acceptOffer(ctx, s.A, first!.id);
+    // Historical acceptance must survive a ranking update even though new two-person accepts are gated.
+    await ctx.db.updateTable("offer_participants").set({ decision: "accepted" }).where("offer_id", "=", first!.id).where("trader_id", "=", s.A).execute();
     await like(s.A, s.a1, [s.b1, s.c1]);
 
     const offers = await listOffersForTrader(ctx, s.A, "open");
@@ -329,24 +331,23 @@ describe("offers", () => {
     }
   });
 
-  it("first offer accepted by everyone wins; the one sharing an item is canceled", async () => {
-    const s = await shared();
-    const [x, y] = await listOffersForTrader(ctx, s.A, "open"); // x with C, y with B
-    await acceptOffer(ctx, s.A, x!.id);
-    await acceptOffer(ctx, s.A, y!.id); // A is happy with both and waits
-    await acceptOffer(ctx, s.B, y!.id); // B completes y first -> y wins
-    const yv = await getOfferForTrader(ctx, s.A, y!.id);
-    const xv = await getOfferForTrader(ctx, s.A, x!.id);
-    expect(yv.status).toBe("confirmed");
-    expect(xv.status).toBe("canceled");
-    expect(xv.cancelReason).toBe("Another swap with this item was confirmed");
+  it("first consented custody offer accepted by everyone wins; the one sharing an item is canceled", async () => {
+    const s = await sharedCustody(ctx);
+    for (const id of [s.withB, s.withC]) {
+      await acceptOffer(ctx, s.A, id);
+      await acceptOffer(ctx, s.D, id);
+    }
+    await acceptOffer(ctx, s.B, s.withB);
+    const winner = await getOfferForTrader(ctx, s.A, s.withB);
+    const loser = await getOfferForTrader(ctx, s.A, s.withC);
+    expect(winner.status).toBe("handover");
+    expect(loser.status).toBe("canceled");
+    expect(loser.cancelReason).toBe("Another swap with this item was confirmed");
     expect(await types(s.C)).toContain("offer_canceled");
     const status = async (id: string) => (await ctx.db.selectFrom("listings").select("status").where("id", "=", id).executeTakeFirstOrThrow()).status;
-    expect([await status(s.a1), await status(s.b1), await status(s.c1)]).toEqual(["reserved", "reserved", "published"]);
-    // the loser can no longer be accepted
-    await expect(acceptOffer(ctx, s.C, x!.id)).rejects.toMatchObject({ status: 409, code: "offer_not_open" });
-    // accept is idempotent
-    await expect(acceptOffer(ctx, s.B, y!.id)).rejects.toMatchObject({ code: "offer_not_open" });
+    expect([await status(s.a1), await status(s.b1), await status(s.c1), await status(s.d1)]).toEqual(["reserved", "reserved", "published", "reserved"]);
+    await expect(acceptOffer(ctx, s.C, s.withC)).rejects.toMatchObject({ status: 409, code: "offer_not_open" });
+    await expect(acceptOffer(ctx, s.B, s.withB)).rejects.toMatchObject({ code: "offer_not_open" });
   });
 
   it("declining cancels only that offer", async () => {
@@ -395,8 +396,10 @@ describe("offers", () => {
   it("handover: codes go to the giver, 5 wrong tries lock the receiver, correct codes complete the swap", async () => {
     const s = await shared();
     const [, y] = await listOffersForTrader(ctx, s.A, "open"); // A <-> B
-    await acceptOffer(ctx, s.A, y!.id);
-    await acceptOffer(ctx, s.B, y!.id);
+    // Restored pre-migration snapshot: already arranged handovers retain their receipt codes.
+    await ctx.db.updateTable("offers").set({ status: "handover", handover_method: "meetup", handover_json: JSON.stringify({ place: "Sea Garden entrance", at: "2030-01-01T10:00:00Z" }) }).where("id", "=", y!.id).execute();
+    for (const [id, code] of [[s.A, "1234"], [s.B, "5678"]]) await ctx.db.updateTable("offer_participants").set({ decision: "accepted", handover_code: code! }).where("offer_id", "=", y!.id).where("trader_id", "=", id!).execute();
+    await ctx.db.updateTable("listings").set({ status: "reserved" }).where("id", "in", [s.a1, s.b1]).execute();
     const { setHandover, confirmReceived } = await import("../src/services/offers");
     await setHandover(ctx, s.B, y!.id, { method: "meetup", place: "Sea Garden entrance", at: "2030-01-01T10:00:00Z" });
     const av = await getOfferForTrader(ctx, s.A, y!.id);
