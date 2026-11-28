@@ -1,0 +1,131 @@
+import SwiftUI
+import SwapCore
+
+struct MarketPage<Content: View>: View {
+    let title: String?
+    var subtitle: String? = nil
+    var topPadding: CGFloat = 16
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                if let title {
+                    Text(title)
+                        .font(.rounded(38, .heavy, relativeTo: .largeTitle))
+                        .accessibilityAddTraits(.isHeader)
+                }
+                if let subtitle {
+                    Text(subtitle).font(.body).foregroundStyle(Color.stone)
+                }
+                content
+            }
+            .frame(maxWidth: 560)
+            .padding(.horizontal, 20)
+            .padding(.top, topPadding)
+            .padding(.bottom, 20)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Color.bone.ignoresSafeArea())
+        .foregroundStyle(Color.ink)
+    }
+}
+
+struct MarketCard<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .matteCard()
+    }
+}
+
+struct MarketHeading: View {
+    var title: String
+
+    var body: some View {
+        Text(title)
+            .font(.rounded(22, .heavy, relativeTo: .title2))
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct MarketWordmark: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().fill(Color.swapGreen).frame(width: 20, height: 20)
+                .overlay(Circle().strokeBorder(Color.ink, lineWidth: 4))
+                .accessibilityHidden(true)
+            Text("swap").font(.rounded(30, .black, relativeTo: .largeTitle)).tracking(-1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct MarketIconButton: View {
+    let label: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .bold))
+        }
+        .buttonStyle(ChunkyButtonStyle(kind: .secondary, height: 44))
+        .frame(width: 50)
+        .accessibilityLabel(label)
+    }
+}
+
+struct MarketField: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(12)
+            .background(Color.bone, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.ink.opacity(0.19), lineWidth: 1))
+    }
+}
+
+extension View {
+    func marketField() -> some View { modifier(MarketField()) }
+}
+
+func marketSticker(_ category: String, tone: Sticker.Tone = .bone, size: CGFloat = 48) -> Sticker {
+    Sticker(item: nil, symbol: (ItemCategory(rawValue: category) ?? .other).symbol, tone: tone, size: size)
+}
+
+func nonempty(_ value: String) -> String? {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
+}
+
+struct MarketplaceThumbnail: View {
+    @Environment(MarketplaceStore.self) private var store
+    @State private var image: UIImage?
+    let path: String?
+    let category: String
+    var tone: Sticker.Tone = .bone
+    var size: CGFloat = 48
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(.rect(cornerRadius: size * 0.28))
+                    .overlay(RoundedRectangle(cornerRadius: size * 0.28).strokeBorder(Color.ink, lineWidth: 1.5))
+                    .accessibilityHidden(true)
+            } else {
+                marketSticker(category, tone: tone, size: size)
+            }
+        }
+        .task(id: path) {
+            image = nil
+            guard let path, let data = try? await store.client.mediaData(path: path), !Task.isCancelled else { return }
+            image = UIImage(data: data)
+        }
+    }
+}

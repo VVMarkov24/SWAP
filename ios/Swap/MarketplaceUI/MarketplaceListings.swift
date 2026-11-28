@@ -1,0 +1,363 @@
+import CoreTransferable
+import PhotosUI
+import SwiftUI
+import SwapCore
+import UniformTypeIdentifiers
+
+struct MarketplaceListings: View {
+    @Environment(MarketplaceStore.self) private var store
+    @Environment(MarketplaceNavigation.self) private var navigation
+    @State private var editor: EditorTarget?
+
+    struct EditorTarget: Identifiable {
+        let listing: MarketplaceListing?
+        var id: String { listing?.id ?? "new" }
+    }
+
+    var body: some View {
+        MarketPage(title: "My item", subtitle: "Send your item for verification and review the estimate before publishing.") {
+            Button("Offer an item") { editor = EditorTarget(listing: nil) }
+                .buttonStyle(.chunky)
+            if store.myListings.isEmpty {
+                MarketCard {
+                    marketSticker("other", tone: .green)
+                    MarketHeading(title: "Put an item on the line")
+                    Text("Show its condition in a video and describe what you’re offering.").foregroundStyle(Color.stone)
+                }
+            }
+            ForEach(store.myListings) { listing in
+                MarketplaceListingCard(listing: listing) { editor = EditorTarget(listing: listing) }
+            }
+        }
+        .refreshable { try? await store.refresh() }
+        .sheet(item: $editor) { target in
+            MarketplaceListingEditor(listing: target.listing)
+                .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+private struct MarketplaceListingCard: View {
+    @Environment(MarketplaceStore.self) private var store
+    @Environment(MarketplaceNavigation.self) private var navigation
+    @State private var usePolish = false
+    @State private var confirmWithdraw = false
+    let listing: MarketplaceListing
+    let edit: () -> Void
+
+    var body: some View {
+        MarketCard {
+            HStack(spacing: 12) {
+                MarketplaceThumbnail(path: listing.marketPhoto, category: listing.category, tone: .green)
+                VStack(alignment: .leading, spacing: 4) {
+                    MarketHeading(title: listing.title)
+                    Text(listing.marketStatus).font(.subheadline.weight(.semibold)).foregroundStyle(Color.stone)
+                }
+            }
+            if let value = listing.valuation?.estimatedValue ?? listing.estimatedValue {
+                Text(value.formatted)
+                    .font(.rounded(27, .heavy, relativeTo: .title))
+                    .accessibilityLabel("Estimated value \(value.formatted)")
+                Text(value.confidence.map { "Estimated value · \($0.capitalized) confidence" } ?? "Estimated value")
+                    .font(.subheadline).foregroundStyle(Color.stone)
+            }
+
+            if let valuation = listing.valuation, listing.status != "published" {
+                valuationDetails(valuation)
+            }
+            switch listing.status {
+            case "draft", "needs_more_info", "rejected":
+                Button("Edit listing", action: edit).buttonStyle(.chunkySecondary)
+                if listing.status == "draft" && !listing.media.isEmpty {
+                    Button("Submit for verification") {
+                        navigation.run { try await store.submitListing(id: listing.id) }
+                    }.buttonStyle(.chunky)
+                }
+            case "awaiting_owner_approval":
+                Button("Approve and publish") {
+                    navigation.run {
+                        try await store.approveListing(id: listing.id, useSuggestedDescription: usePolish, description: nil)
+                    }
+                }
+                .buttonStyle(.chunky)
+                Button("Decline estimate") {
+                    navigation.run { try await store.rejectListing(id: listing.id) }
+                }
+                .buttonStyle(.chunkySecondary)
+            case "published":
+                Button("Edit wants") {
+                    navigation.wantsListingID = listing.id
+                    navigation.tab = .wants
+                }
+                .buttonStyle(.chunky)
+                Button("Withdraw listing") { confirmWithdraw = true }.buttonStyle(.chunkySecondary)
+            default:
+                EmptyView()
+            }
+        }
+        .disabled(navigation.busy)
+        .confirmationDialog("Withdraw this listing?", isPresented: $confirmWithdraw, titleVisibility: .visible) {
+            Button("Withdraw listing", role: .destructive) {
+                navigation.run { try await store.withdrawListing(id: listing.id) }
+            }
+        } message: {
+            Text("Open offers using this item will be canceled.")
+        }
+    }
+
+    @ViewBuilder
+    private func valuationDetails(_ valuation: MarketplaceValuation) -> some View {
+        if let reason = valuation.rejectionReason { Text(reason).foregroundStyle(Color.clay) }
+        if let questions = valuation.questionsForSeller {
+            ForEach(questions.indices, id: \.self) { index in
+                Label(questions[index], systemImage: "questionmark.circle").foregroundStyle(Color.stone)
+            }
+        }
+        DisclosureGroup("How we estimated the value") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(valuation.reasoning)
+                if let reference = valuation.currentNewPrice {
+                    ForEach(Array(reference.sources.enumerated()), id: \.offset) { _, source in
+                        if let url = URL(string: source.url), url.scheme == "https" || url.scheme == "http" {
+                            Link(source.title, destination: url)
+                        } else {
+                            Text(source.title)
+                        }
+                    }
+                }
+                ForEach(Array(valuation.detectedDefects.enumerated()), id: \.offset) { _, defect in
+                    Text(defect.description)
+                }
+                ForEach(Array(valuation.mismatches.enumerated()), id: \.offset) { _, mismatch in
+                    Text(mismatch)
+                }
+            }
+            .padding(.top, 6)
+            .foregroundStyle(Color.stone)
+        }
+        if listing.status == "awaiting_owner_approval", let suggestion = valuation.suggestedDescription {
+            Toggle("Use the suggested description", isOn: $usePolish).tint(Color.emerald)
+            if usePolish { Text(suggestion).foregroundStyle(Color.stone).marketField() }
+        }
+    }
+}
+
+private struct MarketplaceListingEditor: View {
+    @Environment(MarketplaceStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var input: MarketplaceListingInput
+    @State private var listingID: String?
+    @State private var brand: String
+    @State private var model: String
+    @State private var age: String
+    @State private var price: String
+    @State private var currency: String
+    @State private var defects: String
+    @State private var photoPicks: [PhotosPickerItem] = []
+    @State private var videoPick: PhotosPickerItem?
+    @State private var working = false
+    @State private var error: String?
+
+    init(listing: MarketplaceListing?) {
+        _input = State(initialValue: listing?.input ?? MarketplaceListingInput())
+        _listingID = State(initialValue: listing?.id)
+        _brand = State(initialValue: listing?.brand ?? "")
+        _model = State(initialValue: listing?.model ?? "")
+        _age = State(initialValue: listing?.usageMonths.map(String.init) ?? "")
+        _price = State(initialValue: listing?.purchasePrice.map { String($0.amount) } ?? "")
+        _currency = State(initialValue: listing?.purchasePrice?.currency ?? "EUR")
+        _defects = State(initialValue: listing?.declaredDefects.map(\.description).joined(separator: "\n") ?? "")
+    }
+
+    private var existingMedia: [MarketplaceMedia] {
+        store.myListings.first(where: { $0.id == listingID })?.media ?? []
+    }
+
+    var body: some View {
+        let videoLabel = videoPick == nil ? "Choose video" : "Video selected"
+        let photoCount = photoPicks.count
+        let photosLabel = photoCount == 0 ? "Choose photos" : "\(photoCount) photos selected"
+        MarketPage(title: listingID == nil ? "Offer an item" : "Edit your item") {
+            MarketCard {
+                MarketHeading(title: "Item details")
+                TextField("Item title", text: $input.title).marketField().accessibilityIdentifier("market-item-title")
+                Picker("Category", selection: $input.category) {
+                    ForEach(ItemCategory.allCases) { category in Text(category.title).tag(category.rawValue) }
+                }
+                TextField("Describe the item and its condition", text: $input.description, axis: .vertical)
+                    .lineLimit(3...6).marketField().accessibilityIdentifier("market-item-description")
+                TextField("Brand (if known)", text: $brand).marketField()
+                TextField("Model (if known)", text: $model).marketField()
+                TextField("Months of use", text: $age).keyboardType(.numberPad).marketField()
+                HStack {
+                    TextField("Price paid", text: $price).keyboardType(.decimalPad).marketField()
+                    TextField("Currency", text: $currency)
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled().marketField().frame(width: 96)
+                }
+                TextField("Defects, one per line", text: $defects, axis: .vertical)
+                    .lineLimit(2...5).marketField()
+            }
+
+            MarketCard {
+                MarketHeading(title: "Photos and video")
+                Text("Show every side and any defects in a clear video. Add close-up photos if they help.")
+                    .foregroundStyle(Color.stone)
+                PhotosPicker(
+                    selection: $videoPick, matching: .videos, preferredItemEncoding: .current
+                ) {
+                    Label(videoLabel, systemImage: "video")
+                }
+                .buttonStyle(.chunkySecondary)
+                PhotosPicker(selection: $photoPicks, maxSelectionCount: 6, matching: .images) {
+                    Label(photosLabel, systemImage: "photo.on.rectangle")
+                }
+                .buttonStyle(.chunkySecondary)
+                ForEach(existingMedia) { media in
+                    HStack {
+                        if media.kind == "photo" {
+                            MarketplaceThumbnail(path: media.url, category: input.category, size: 38)
+                        }
+                        Label(media.kind == "video" ? "Uploaded video" : "Uploaded photo", systemImage: media.kind == "video" ? "video" : "photo")
+                        Spacer()
+                        Button(role: .destructive) {
+                            guard let id = listingID else { return }
+                            Task { await removeMedia(listingID: id, mediaID: media.id) }
+                        } label: {
+                            Image(systemName: "trash").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Remove uploaded \(media.kind == "video" ? "video" : "photo")")
+                    }
+                }
+            }
+            if let error { Text(error).foregroundStyle(Color.clay).accessibilityAddTraits(.updatesFrequently) }
+            if working { ProgressView("Saving…") }
+            Button("Submit for verification") { Task { await save(submit: true) } }
+                .buttonStyle(.chunky)
+                .disabled(working || !canSave)
+            Button("Save draft") { Task { await save(submit: false) } }
+                .buttonStyle(.chunkySecondary)
+                .disabled(working || !canSave)
+            Button("Close") { dismiss() }.buttonStyle(.chunkySecondary).disabled(working)
+        }
+        .interactiveDismissDisabled(working)
+    }
+
+    private var canSave: Bool { (input.title.trimmingCharacters(in: .whitespacesAndNewlines).count) >= 3 }
+
+    private func save(submit: Bool) async {
+        guard !working else { return }
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            input.brand = nonempty(brand)
+            input.model = nonempty(model)
+            if let enteredAge = nonempty(age), (Int(enteredAge).map { !(0...1200).contains($0) } ?? true) {
+                throw ListingEditorError.invalidAge
+            }
+            input.usageMonths = nonempty(age).flatMap(Int.init)
+            if let enteredPrice = nonempty(price) {
+                let decimal = Double(enteredPrice.replacingOccurrences(of: ",", with: "."))
+                guard let decimal, decimal.isFinite, decimal > 0, decimal <= 10_000_000,
+                      currency.trimmingCharacters(in: .whitespacesAndNewlines).count == 3 else {
+                    throw ListingEditorError.invalidPrice
+                }
+                input.purchasePrice = MarketplaceMoney(amount: decimal, currency: currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased())
+            } else { input.purchasePrice = nil }
+            input.declaredDefects = defects.components(separatedBy: .newlines)
+                .compactMap(nonempty).map(MarketplaceDefect.init(description:))
+            let listing: MarketplaceListing
+            if let id = listingID { listing = try await store.updateListing(id: id, input: input) }
+            else { listing = try await store.createListing(input) }
+            listingID = listing.id
+
+            if let videoPick {
+                guard let movie = try await videoPick.loadTransferable(type: MarketplaceMovie.self) else {
+                    throw ListingEditorError.unreadableMedia
+                }
+                defer { try? FileManager.default.removeItem(at: movie.url) }
+                let mime = movie.url.pathExtension.lowercased() == "mov" ? "video/quicktime" : "video/mp4"
+                try await store.uploadMedia(listingID: listing.id, fileURL: movie.url, mimeType: mime, kind: "video")
+                self.videoPick = nil
+            }
+            while let photo = photoPicks.first {
+                guard let raw = try await photo.loadTransferable(type: Data.self),
+                      let image = UIImage(data: raw), let data = preparedJPEG(image)
+                else { throw ListingEditorError.unreadableMedia }
+                try await store.uploadMedia(listingID: listing.id, data: data, filename: "photo.jpg", mimeType: "image/jpeg", kind: "photo")
+                photoPicks.removeFirst()
+            }
+            if submit { try await store.submitListing(id: listing.id) }
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func removeMedia(listingID: String, mediaID: String) async {
+        guard !working else { return }
+        working = true
+        error = nil
+        defer { working = false }
+        do { try await store.deleteMedia(listingID: listingID, mediaID: mediaID) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    private func preparedJPEG(_ image: UIImage) -> Data? {
+        let longest = max(image.size.width, image.size.height)
+        guard longest > 0 else { return nil }
+        let scale = min(1, 1600 / longest)
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.82) { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+}
+
+private struct MarketplaceMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { file in
+            let ext = file.file.pathExtension.lowercased()
+            guard ["mov", "mp4", "m4v"].contains(ext) else { throw ListingEditorError.unreadableMedia }
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+            try FileManager.default.copyItem(at: file.file, to: url)
+            return MarketplaceMovie(url: url)
+        }
+    }
+}
+
+private enum ListingEditorError: LocalizedError {
+    case invalidAge, invalidPrice, unreadableMedia
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidAge: "Enter the number of months as a whole number from 0 to 1200."
+        case .invalidPrice: "Enter a valid price and a three-letter currency such as EUR."
+        case .unreadableMedia: "This file couldn’t be read. Choose a clear photo or a MOV or MP4 video."
+        }
+    }
+}
+
+extension MarketplaceListing {
+    var marketPhoto: String? { media.first { $0.kind == "photo" }?.url ?? media.first { $0.kind == "video_frame" }?.url }
+
+    var marketStatus: String {
+        switch status {
+        case "draft": "Draft"
+        case "submitted", "valuating": "Verification in progress"
+        case "awaiting_owner_approval": "Estimate ready for review"
+        case "needs_more_info": "More detail needed"
+        case "rejected": "Verification declined"
+        case "published": "Published"
+        case "reserved": "Reserved for handover"
+        case "swapped": "Swapped"
+        case "withdrawn": "Withdrawn"
+        default: status.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+}

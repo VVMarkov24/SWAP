@@ -33,7 +33,8 @@ struct HomeView: View {
                 headline(phase)
                 if let p = phase.proposal {
                     let stations = store.loopStations(p)
-                    mapCard(stations: stations, proposal: p)
+                    LoopMapCard(stations: stations, place: p.meetingSpot, travelling: p.status == .awaiting)
+                        .id(p.id)
                     SwapTicket(proposal: p, stations: stations,
                                onAccept: { accept(p) },
                                onDecline: { confirmDecline = true },
@@ -141,28 +142,6 @@ struct HomeView: View {
                 ? "Offer one thing you don't use. A loop finds you one you will."
                 : "Your \(store.myItem?.title ?? "item") is on the line. A loop opens when picks connect."
         }
-    }
-
-    // MARK: Map
-
-    private func mapCard(stations: [LoopStation], proposal: Proposal) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("\(stations.count)-person loop")
-                    .font(.rounded(16, .heavy))
-                    .foregroundStyle(Color.ink)
-                Spacer()
-                Text(proposal.meetingSpot)
-                    .font(.footnote)
-                    .foregroundStyle(Color.stone)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
-            LoopLineMap(stations: stations, travelling: proposal.status == .awaiting)
-                .id(proposal.id)
-        }
-        .matteCard()
     }
 
     // MARK: No loop

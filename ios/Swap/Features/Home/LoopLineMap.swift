@@ -94,6 +94,31 @@ struct LoopTrack: Shape {
 
 // MARK: - Map
 
+struct LoopMapCard: View {
+    let stations: [LoopStation]
+    let place: String?
+    let travelling: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("\(stations.count)-person loop")
+                    .font(.rounded(16, .heavy))
+                    .foregroundStyle(Color.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let place {
+                    Text(place).font(.footnote).foregroundStyle(Color.stone).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            LoopLineMap(stations: stations, travelling: travelling)
+        }
+        .matteCard()
+    }
+}
+
 /// The signature: my loop drawn like a metro line, people as stations and each leg carrying its item.
 struct LoopLineMap: View {
     let stations: [LoopStation]

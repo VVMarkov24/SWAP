@@ -3,6 +3,7 @@ import SwapCore
 
 @main
 struct SwapApp: App {
+    @AppStorage("swapExperience") private var experience = ""
     @State private var store: SwapStore
     @State private var router = Router()
     @State private var intelligence = SwapIntelligence()
@@ -23,27 +24,42 @@ struct SwapApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(store)
-                .environment(router)
-                .environment(intelligence)
-                .task {
-                    #if DEBUG
-                    // `-designAccept 1`: accept the preview loop after a beat, for stamp screenshots.
-                    if UserDefaults.standard.bool(forKey: "designAccept"), let p = store.myActiveProposal {
-                        try? await Task.sleep(for: .seconds(2.5))
-                        withMotion(Motion.bouncy) { store.accept(p.id) }
+            if usesOfflineDemo {
+                RootView()
+                    .environment(store)
+                    .environment(router)
+                    .environment(intelligence)
+                    .task {
+                        #if DEBUG
+                        // `-designAccept 1`: accept the preview loop after a beat, for stamp screenshots.
+                        if UserDefaults.standard.bool(forKey: "designAccept"), let p = store.myActiveProposal {
+                            try? await Task.sleep(for: .seconds(2.5))
+                            guard !Task.isCancelled else { return }
+                            withMotion(Motion.bouncy) { store.accept(p.id) }
+                        }
+                        #endif
                     }
-                    #endif
-                }
-                .task {
-                    // Expiry and simulated test-participant responses.
-                    while !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(1))
-                        store.tick()
+                    .task {
+                        // Expiry and simulated test-participant responses.
+                        while !Task.isCancelled {
+                            try? await Task.sleep(for: .seconds(1))
+                            guard !Task.isCancelled else { return }
+                            store.tick()
+                        }
                     }
-                }
+            } else {
+                MarketplaceEntry()
+            }
         }
+    }
+
+    private var usesOfflineDemo: Bool {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-freshInstall") || arguments.contains("-designPreview") { return true }
+        #endif
+        if UserDefaults.standard.string(forKey: "swapServerURL") != nil { return false }
+        return experience == "demo"
     }
 }
 
