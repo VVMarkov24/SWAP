@@ -74,6 +74,7 @@ struct MarketplaceEntry: View {
 private struct MarketplaceSession: View {
     @State private var store: MarketplaceStore
     @State private var name = ""
+    @State private var restoring = true
     @State private var connecting = false
     @State private var failure: String?
     let exit: () -> Void
@@ -85,7 +86,7 @@ private struct MarketplaceSession: View {
 
     var body: some View {
         Group {
-            if store.isConnected {
+            if store.isConnected && !restoring && !connecting {
                 MarketplaceTabs(exit: exit)
                     .environment(store)
                     .task { await store.poll() }
@@ -102,22 +103,21 @@ private struct MarketplaceSession: View {
                             .marketField()
                             .accessibilityIdentifier("marketplace-name")
                         if let failure { Text(failure).foregroundStyle(Color.clay) }
-                        Button(connecting ? "Connecting…" : "Join marketplace") {
+                        Button(restoring || connecting ? "Connecting…" : "Join marketplace") {
                             Task { await join() }
                         }
                         .buttonStyle(.chunky)
-                        .disabled(connecting || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 40)
+                        .disabled(restoring || connecting || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 40)
                     }
                     Button("Change server", action: exit)
                         .buttonStyle(.chunkySecondary)
                 }
-                .task {
-                    connecting = true
-                    defer { connecting = false }
-                    do { try await store.restoreSession() }
-                    catch { if !Task.isCancelled { failure = error.localizedDescription } }
-                }
             }
+        }
+        .task {
+            defer { restoring = false }
+            do { try await store.restoreSession() }
+            catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
     }
 
