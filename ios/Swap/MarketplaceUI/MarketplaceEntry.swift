@@ -15,14 +15,19 @@ struct MarketplaceEntry: View {
         } else {
             MarketPage(title: nil) {
                 MarketWordmark()
-                Text("Find your swap")
-                    .font(.rounded(42, .heavy, relativeTo: .largeTitle))
+                Text("Give something. Get something you’ll use.")
+                    .font(.rounded(36, .heavy, relativeTo: .largeTitle))
                     .accessibilityAddTraits(.isHeader)
+                Text("Offer an item, choose what you’d take, and SWAP looks for a trade everyone can agree to.")
+                    .foregroundStyle(Color.stone)
+                    .fixedSize(horizontal: false, vertical: true)
                 MarketCard {
-                    MarketHeading(title: "Join a marketplace")
-                    Text("Connect to your group’s SWAP server to trade with other people.")
+                    MarketHeading(title: "Join your group")
+                    Text("Enter the marketplace address your organiser shared with you.")
                         .foregroundStyle(Color.stone)
-                    TextField("Server URL", text: $endpoint)
+                    Text("Marketplace address")
+                        .font(.subheadline.weight(.semibold))
+                    TextField("https://…", text: $endpoint)
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
@@ -33,8 +38,13 @@ struct MarketplaceEntry: View {
                     Button("Connect", action: chooseMarketplace)
                         .buttonStyle(.chunky)
                 }
-                Button("Try the offline demo") { experience = "demo" }
-                    .buttonStyle(.chunkySecondary)
+                MarketCard {
+                    MarketHeading(title: "Just looking around?")
+                    Text("Try a practice swap with labelled test participants. You can join your group from Profile when you’re ready.")
+                        .foregroundStyle(Color.stone)
+                    Button("Try the offline demo") { experience = "demo" }
+                        .buttonStyle(.chunkySecondary)
+                }
             }
             .onAppear {
                 let defaultEndpoint = savedEndpoint
@@ -52,7 +62,7 @@ struct MarketplaceEntry: View {
 
     private func chooseMarketplace() {
         guard let url = Self.serverURL(endpoint) else {
-            inputError = "Enter a valid HTTPS server URL."
+            inputError = "Check the marketplace address. It should start with https://. Ask your organiser if you need the link."
             return
         }
         savedEndpoint = url.absoluteString
@@ -98,6 +108,8 @@ private struct MarketplaceSession: View {
                         .accessibilityAddTraits(.isHeader)
                     MarketCard {
                         MarketHeading(title: "What should traders call you?")
+                        Text("This name appears beside your items and swaps.")
+                            .foregroundStyle(Color.stone)
                         TextField("Your name", text: $name)
                             .textContentType(.nickname)
                             .marketField()

@@ -129,7 +129,7 @@ private struct IntroPage: View {
     var body: some View {
         ExplainPage(eyebrow: "Cashless exchange",
                     title: "Trade what you have for what you want.",
-                    message: "Offer one thing you no longer need. Pick the things you'd genuinely take instead. No money changes hands.") {
+                    message: "Add something in My item. Choose what you’d take in Wants. SWAP looks for a trade, and you decide whether to accept it.") {
             VStack(spacing: Space.l) {
                 LogoMark(size: 148, rotation: rotation, drawn: drawn)
                 Wordmark(size: 44)
@@ -154,9 +154,9 @@ private struct LoopPage: View {
     private static let ids = (0..<3).map { _ in UUID() }
 
     var body: some View {
-        ExplainPage(eyebrow: "Loops, not pairs",
-                    title: "You don't need a direct match.",
-                    message: "Your item goes to someone who wants it. You get something you picked, often from someone else. swap finds loops of up to five people.") {
+        ExplainPage(eyebrow: "How a swap works",
+                    title: "A few people can make a trade work.",
+                    message: "You give your item to one person and receive something you picked, sometimes from another person. SWAP connects up to five people in one trade.") {
             if isActive {
                 CycleRing(
                     nodes: [
@@ -187,7 +187,7 @@ private struct ConsentPage: View {
     var body: some View {
         ExplainPage(eyebrow: "Consent first",
                     title: "Nothing moves until everyone says yes.",
-                    message: "Each person accepts or declines the whole loop. Only then do you meet, hand over, and confirm with a four-digit code.") {
+                    message: "Review each offer in Swaps. Everyone must accept before you arrange a handover and confirm it with a four-digit code.") {
             VStack(spacing: Space.s) {
                 ForEach(Array(["You", "A neighbour", "A classmate"].enumerated()), id: \.offset) { i, who in
                     HStack(spacing: Space.s) {
@@ -229,10 +229,10 @@ private struct SetupPage: View {
             VStack(alignment: .leading, spacing: Space.xl) {
                 VStack(alignment: .leading, spacing: Space.s) {
                     Eyebrow(text: "No account needed", tint: .emerald)
-                    Text("Where do you swap?")
+                    Text("Try a practice swap")
                         .font(.serif(.largeTitle))
                         .foregroundStyle(Color.ink)
-                    Text("Pick your community and a name people in your swaps will see.")
+                    Text("Pick a demo community and a display name. The items belong to labelled test participants so you can explore how SWAP works.")
                         .font(.body)
                         .foregroundStyle(Color.stone)
                 }
