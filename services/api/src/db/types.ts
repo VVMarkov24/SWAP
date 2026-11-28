@@ -12,6 +12,19 @@ export interface TradersTable {
   created_at: string;
 }
 
+export interface AccountsTable {
+  id: string;
+  trader_id: string;
+  created_at: string;
+}
+
+export interface AccountIdentitiesTable {
+  issuer: string;
+  subject: string;
+  account_id: string;
+  created_at: string;
+}
+
 export interface ListingsTable {
   id: string;
   owner_id: string;
@@ -161,6 +174,8 @@ export interface NotificationsTable {
 
 export interface Database {
   traders: TradersTable;
+  accounts: AccountsTable;
+  account_identities: AccountIdentitiesTable;
   listings: ListingsTable;
   media: MediaTable;
   valuations: ValuationsTable;
