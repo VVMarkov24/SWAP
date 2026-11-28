@@ -36,14 +36,14 @@ struct MarketplaceEntry: View {
                         .accessibilityIdentifier("marketplace-server")
                     if let inputError { Text(inputError).foregroundStyle(Color.clay) }
                     Button("Connect", action: chooseMarketplace)
-                        .buttonStyle(.chunky)
+                        .buttonStyle(FirstRunButtonStyle())
                 }
                 MarketCard {
                     MarketHeading(title: "Just looking around?")
                     Text("Try a practice swap with labelled test participants. You can join your group from Profile when you’re ready.")
                         .foregroundStyle(Color.stone)
                     Button("Try the offline demo") { experience = "demo" }
-                        .buttonStyle(.chunkySecondary)
+                        .buttonStyle(FirstRunButtonStyle(kind: .secondary))
                 }
             }
             .onAppear {
@@ -118,11 +118,11 @@ private struct MarketplaceSession: View {
                         Button(restoring || connecting ? "Connecting…" : "Join marketplace") {
                             Task { await join() }
                         }
-                        .buttonStyle(.chunky)
+                        .buttonStyle(FirstRunButtonStyle())
                         .disabled(restoring || connecting || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 40)
                     }
                     Button("Change server", action: exit)
-                        .buttonStyle(.chunkySecondary)
+                        .buttonStyle(FirstRunButtonStyle(kind: .secondary))
                 }
             }
         }

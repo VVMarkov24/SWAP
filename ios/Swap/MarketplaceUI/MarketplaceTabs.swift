@@ -178,7 +178,7 @@ struct MarketplaceHome: View {
                         navigation.wantsListingID = item.id
                         navigation.tab = .wants
                     }
-                    .buttonStyle(.chunkySecondary)
+                    .buttonStyle(FirstRunButtonStyle(kind: .secondary))
                 }
             } else if let item = checkingListing {
                 nextStep(title: "We’re checking your item", message: "The photos and details for \(item.title) are being checked. You’ll review the estimate before it goes live.", action: "View item status") {
@@ -212,7 +212,7 @@ struct MarketplaceHome: View {
                 .foregroundStyle(Color.stone)
                 .fixedSize(horizontal: false, vertical: true)
             Button(action, action: perform)
-                .buttonStyle(.chunky)
+                .buttonStyle(FirstRunButtonStyle())
                 .disabled(navigation.busy)
         }
     }

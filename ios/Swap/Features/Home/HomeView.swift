@@ -167,12 +167,12 @@ struct HomeView: View {
                 Button { router.tab = .myItem } label: {
                     Label("Offer an item", systemImage: "plus")
                 }
-                .buttonStyle(.chunky)
+                .buttonStyle(FirstRunButtonStyle())
             } else if !hasAvailablePicks {
                 Button("Choose items") { router.tab = .wants }
-                    .buttonStyle(.chunky)
+                    .buttonStyle(FirstRunButtonStyle())
             } else {
-                Button("Find my swap", action: find).buttonStyle(.chunky)
+                Button("Find my swap", action: find).buttonStyle(FirstRunButtonStyle())
             }
         }
         .padding(20)
@@ -192,7 +192,7 @@ struct HomeView: View {
                     }
                 }
                 Button("I'd take it") { withMotion(Motion.bouncy) { store.setAcceptable(item.id, true) } }
-                    .buttonStyle(.chunkySecondary)
+                    .buttonStyle(FirstRunButtonStyle(kind: .secondary))
             }
             .padding(20)
             .matteCard()
@@ -263,5 +263,44 @@ private struct PressScale: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .offset(y: configuration.isPressed ? 2 : 0)
             .animation(.spring(response: 0.18, dampingFraction: 0.6), value: configuration.isPressed)
+    }
+}
+
+/// Keeps the first-run actions readable when accessibility text needs several lines.
+struct FirstRunButtonStyle: ButtonStyle {
+    var kind: ChunkyButtonStyle.Kind = .primary
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ViewBuilder
+    func makeBody(configuration: Configuration) -> some View {
+        if typeSize.isAccessibilitySize {
+            let pressed = configuration.isPressed && isEnabled
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            configuration.label
+                .font(.rounded(17, .heavy, relativeTo: .headline))
+                .foregroundStyle(kind == .primary ? Color.onAccentInk : Color.ink)
+                .multilineTextAlignment(.center)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(Space.m)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .background(kind == .primary ? Color.swapGreen : Color.card, in: shape)
+                .overlay {
+                    if kind == .secondary { shape.strokeBorder(Color.ink, lineWidth: 2) }
+                }
+                .offset(y: pressed ? ChunkyButtonStyle.edge : 0)
+                .background {
+                    shape.fill(kind == .primary ? Color.swapGreenEdge : Color.ink)
+                        .offset(y: ChunkyButtonStyle.edge)
+                }
+                .padding(.bottom, ChunkyButtonStyle.edge)
+                .contentShape(Rectangle())
+                .opacity(isEnabled ? 1 : 0.45)
+                .animation(reduceMotion ? nil : .spring(response: 0.16, dampingFraction: 0.62), value: pressed)
+        } else {
+            ChunkyButtonStyle(kind: kind).makeBody(configuration: configuration)
+        }
     }
 }
