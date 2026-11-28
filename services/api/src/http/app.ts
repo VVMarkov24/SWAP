@@ -1,0 +1,157 @@
+import { createReadStream } from "node:fs";
+import { resolve } from "node:path";
+import multipart from "@fastify/multipart";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import { z } from "zod";
+import type { AppContext } from "../context";
+import { newId } from "../context";
+import { AppError, badRequest, notFound, unauthorized, unprocessable } from "../errors";
+import {
+  approveSchema, createListingSchema, deviceAuthSchema, handoverSchema, idParam, listQuerySchema,
+  markReadSchema, notificationsQuerySchema, offersQuerySchema, patchListingSchema, receiveSchema, wantsSchema,
+} from "../schemas";
+import { browseListings, createListing, deleteMedia, getOwned, getWants, myListings, registerMedia, rejectEstimate, setWants, submitListing, updateListing, viewListing, withdrawListing, approveListing } from "../services/listings";
+import { ownerView, mediaView } from "../services/listing-views";
+import { listNotifications, markRead } from "../services/notifications";
+import { acceptOffer, cancelConfirmedOffer, confirmReceived, declineOffer, getOfferForTrader, listOffersForTrader, setHandover } from "../services/offers";
+import { runForTrader } from "../services/matching";
+import { authenticate, createTrader, renameTrader, toPublicTrader, type TraderRow } from "../services/traders";
+import { installErrorHandler, parse } from "./errors";
+import { allowedTypes, inferKind, maxBytes, removeStored, storeFile, type MediaKind } from "./upload";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    trader: TraderRow;
+  }
+}
+
+const uploadMetaSchema = z.object({
+  kind: z.enum(["photo", "video", "video_frame"]).optional(),
+  sourceVideoId: idParam.optional(),
+  atSeconds: z.coerce.number().min(0).max(86_400).optional(),
+});
+
+export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: ctx.config.logLevel === "silent" ? false : { level: ctx.config.logLevel, redact: ["req.headers.authorization"] },
+    bodyLimit: 1024 * 1024,
+  });
+  installErrorHandler(app);
+  await app.register(multipart, { limits: { fileSize: ctx.config.upload.maxVideoBytes, files: 1, fields: 10, parts: 12 } });
+
+  app.get("/health", async () => ({ status: "ok" }));
+
+  app.post("/auth/device", async (req, reply) => {
+    const body = parse(deviceAuthSchema, req.body ?? {});
+    const { trader, token } = await createTrader(ctx, { displayName: body.displayName });
+    return reply.code(201).send({ trader: toPublicTrader(trader), token });
+  });
+
+  // Everything below needs a device token and is scoped to that trader.
+  await app.register(async (api) => {
+    api.addHook("onRequest", async (req: FastifyRequest) => {
+      const m = /^Bearer\s+(\S+)$/.exec(req.headers.authorization ?? "");
+      const trader = m ? await authenticate(ctx, m[1]!) : undefined;
+      if (!trader) throw unauthorized();
+      req.trader = trader;
+    });
+    const me = (req: FastifyRequest) => req.trader.id;
+    const idOf = (req: FastifyRequest, key = "id") => parse(idParam, (req.params as Record<string, string>)[key]);
+
+    api.get("/me", async (req) => toPublicTrader(req.trader));
+    api.patch("/me", async (req) => {
+      const { displayName } = parse(z.object({ displayName: z.string().trim().min(1).max(40) }).strict(), req.body);
+      await renameTrader(ctx, me(req), displayName);
+      return { ...toPublicTrader(req.trader), displayName };
+    });
+    api.get("/me/notifications", async (req) => {
+      const q = parse(notificationsQuerySchema, req.query);
+      return { items: await listNotifications(ctx, me(req), { after: q.after, limit: q.limit, unread: q.unread === "true" }) };
+    });
+    api.post("/me/notifications/read", async (req) => ({ updated: await markRead(ctx, me(req), parse(markReadSchema, req.body).upToId) }));
+
+    // Listings
+    api.post("/listings", async (req, reply) => {
+      const row = await createListing(ctx, me(req), parse(createListingSchema, req.body));
+      return reply.code(201).send(await ownerView(ctx, row));
+    });
+    api.get("/listings", async (req) => browseListings(ctx, me(req), parse(listQuerySchema, req.query)));
+    api.get("/me/listings", async (req) => ({ items: await myListings(ctx, me(req)) }));
+    api.get("/listings/:id", async (req) => viewListing(ctx, me(req), idOf(req)));
+    api.patch("/listings/:id", async (req) => ownerView(ctx, await updateListing(ctx, me(req), idOf(req), parse(patchListingSchema, req.body))));
+    api.post("/listings/:id/submit", async (req, reply) => reply.code(202).send(await ownerView(ctx, await submitListing(ctx, me(req), idOf(req)))));
+    api.post("/listings/:id/approve", async (req) =>
+      ownerView(ctx, await approveListing(ctx, me(req), idOf(req), parse(approveSchema, req.body ?? {}))));
+    api.post("/listings/:id/reject", async (req) => ownerView(ctx, await rejectEstimate(ctx, me(req), idOf(req))));
+    api.post("/listings/:id/withdraw", async (req) => ownerView(ctx, await withdrawListing(ctx, me(req), idOf(req))));
+    api.get("/listings/:id/wants", async (req) => getWants(ctx, me(req), idOf(req)));
+    api.put("/listings/:id/wants", async (req) => setWants(ctx, me(req), idOf(req), parse(wantsSchema, req.body)));
+
+    api.post("/listings/:id/media", async (req, reply) => {
+      const listingId = idOf(req);
+      await getOwned(ctx, me(req), listingId);
+      if (!req.isMultipart()) throw badRequest("multipart_required", "Send multipart/form-data with fields (kind, sourceVideoId, atSeconds) before the file.");
+      const fields: Record<string, string> = {};
+      for await (const part of req.parts()) {
+        if (part.type === "field") {
+          if (typeof part.value === "string") fields[part.fieldname] = part.value;
+          continue;
+        }
+        const meta = parse(uploadMetaSchema, fields);
+        const kind: MediaKind | undefined = meta.kind ?? inferKind(part.mimetype);
+        const ext = kind ? allowedTypes(kind)[part.mimetype] : undefined;
+        if (!kind || !ext) {
+          part.file.resume();
+          throw new AppError(415, "unsupported_media_type", `${part.mimetype} is not allowed for ${kind ?? "this upload"}.`);
+        }
+        if (kind === "video_frame" && !meta.sourceVideoId) {
+          part.file.resume();
+          throw unprocessable("source_video_required", "video_frame uploads need sourceVideoId.");
+        }
+        const mediaId = newId();
+        const stored = await storeFile(part, { uploadDir: ctx.config.uploadDir, listingId, mediaId, kind, ext, limit: maxBytes(kind, ctx.config.upload) });
+        try {
+          const row = await registerMedia(ctx, me(req), listingId, {
+            id: mediaId, kind, mime_type: part.mimetype, path: stored.relPath, size_bytes: stored.size,
+            source_video_id: meta.sourceVideoId ?? null, at_seconds: meta.atSeconds ?? null,
+          });
+          return reply.code(201).send(mediaView(row));
+        } catch (e) {
+          await removeStored(ctx.config.uploadDir, stored.relPath);
+          throw e;
+        }
+      }
+      throw badRequest("file_required", "No file in the request.");
+    });
+    api.delete("/listings/:id/media/:mediaId", async (req, reply) => {
+      const m = await deleteMedia(ctx, me(req), idOf(req), idOf(req, "mediaId"));
+      await removeStored(ctx.config.uploadDir, m.path);
+      return reply.code(204).send();
+    });
+    api.get("/media/:id", async (req, reply) => {
+      const m = await ctx.db.selectFrom("media").selectAll().where("id", "=", idOf(req)).executeTakeFirst();
+      const l = m && (await ctx.db.selectFrom("listings").select(["owner_id", "status"]).where("id", "=", m.listing_id).executeTakeFirst());
+      if (!m || !l || (l.owner_id !== me(req) && l.status !== "published" && l.status !== "reserved")) throw notFound("Media");
+      return reply
+        .header("content-type", m.mime_type)
+        .header("x-content-type-options", "nosniff")
+        .header("cache-control", "private, max-age=300")
+        .send(createReadStream(resolve(ctx.config.uploadDir, m.path)));
+    });
+
+    // Offers
+    api.get("/me/offers", async (req) => ({ items: await listOffersForTrader(ctx, me(req), parse(offersQuerySchema, req.query).status) }));
+    api.post("/me/offers/refresh", async (req) => {
+      const created = await runForTrader(ctx, me(req));
+      return { created: created.length, items: await listOffersForTrader(ctx, me(req), "open") };
+    });
+    api.get("/offers/:id", async (req) => getOfferForTrader(ctx, me(req), idOf(req)));
+    api.post("/offers/:id/accept", async (req) => { await acceptOffer(ctx, me(req), idOf(req)); return getOfferForTrader(ctx, me(req), idOf(req)); });
+    api.post("/offers/:id/decline", async (req) => { await declineOffer(ctx, me(req), idOf(req)); return getOfferForTrader(ctx, me(req), idOf(req)); });
+    api.post("/offers/:id/cancel", async (req) => { await cancelConfirmedOffer(ctx, me(req), idOf(req)); return getOfferForTrader(ctx, me(req), idOf(req)); });
+    api.put("/offers/:id/handover", async (req) => { await setHandover(ctx, me(req), idOf(req), parse(handoverSchema, req.body)); return getOfferForTrader(ctx, me(req), idOf(req)); });
+    api.post("/offers/:id/handover/receive", async (req) => { await confirmReceived(ctx, me(req), idOf(req), parse(receiveSchema, req.body).code); return getOfferForTrader(ctx, me(req), idOf(req)); });
+  });
+
+  return app;
+}

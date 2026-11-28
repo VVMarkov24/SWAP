@@ -1,0 +1,6 @@
+data/
+uploads/
+*.db
+*.db-wal
+*.db-shm
+!.env.example
