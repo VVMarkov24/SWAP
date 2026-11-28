@@ -118,6 +118,16 @@ export const notificationsQuerySchema = z.object({
   unread: z.enum(["true", "false"]).optional(),
 });
 
+export const valuationReportSchema = z.object({
+  reason: trimmed(1000, 8),
+  suggestedAmount: z.number().finite().positive().max(10_000_000).optional(),
+}).strict();
+
+export const valuationReportsQuerySchema = z.object({
+  status: z.enum(["queued", "assessed", "inconclusive"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
 export const markReadSchema = z.object({ upToId: z.number().int().min(1) }).strict();
 
 export const offersQuerySchema = z.object({

@@ -41,7 +41,9 @@ const envSchema = z.object({
 
   RATE_LIMIT_UPLOADS_PER_MIN: int(30, 1),
   RATE_LIMIT_SUBMIT_PER_MIN: int(6, 1),
+  RATE_LIMIT_VALUATION_REPORTS_PER_MIN: int(5, 1),
   RATE_LIMIT_AUTH_PER_MIN: int(20, 1),
+  SWAP_ADMIN_TRADER_IDS: z.string().default("").transform((s) => [...new Set(s.split(",").map((id) => id.trim()).filter(Boolean))]),
 });
 
 export type Config = {
@@ -64,7 +66,8 @@ export type Config = {
     maxVideos: number;
     maxFrames: number;
   };
-  rateLimit: { uploadsPerMin: number; submitPerMin: number; authPerMin: number };
+  rateLimit: { uploadsPerMin: number; submitPerMin: number; valuationReportsPerMin: number; authPerMin: number };
+  adminTraderIds: string[];
 };
 
 /** Parse env into a typed config. Throws a readable error on bad values. */
@@ -108,6 +111,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     },
     matchIntervalMs: e.MATCH_INTERVAL_MS,
     offerTtlHours: e.OFFER_TTL_HOURS,
+    adminTraderIds: e.SWAP_ADMIN_TRADER_IDS,
     upload: {
       maxPhotoBytes: e.MAX_PHOTO_BYTES,
       maxFrameBytes: e.MAX_FRAME_BYTES,
@@ -119,6 +123,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     rateLimit: {
       uploadsPerMin: e.RATE_LIMIT_UPLOADS_PER_MIN,
       submitPerMin: e.RATE_LIMIT_SUBMIT_PER_MIN,
+      valuationReportsPerMin: e.RATE_LIMIT_VALUATION_REPORTS_PER_MIN,
       authPerMin: e.RATE_LIMIT_AUTH_PER_MIN,
     },
   };

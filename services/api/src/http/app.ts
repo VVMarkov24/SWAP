@@ -8,11 +8,13 @@ import { newId } from "../context";
 import { AppError, badRequest, notFound, unauthorized, unprocessable } from "../errors";
 import {
   approveSchema, createListingSchema, deviceAuthSchema, handoverSchema, idParam, listQuerySchema,
-  markReadSchema, notificationsQuerySchema, offersQuerySchema, patchListingSchema, receiveSchema, wantsSchema,
+  markReadSchema, notificationsQuerySchema, offersQuerySchema, patchListingSchema, receiveSchema,
+  valuationReportSchema, valuationReportsQuerySchema, wantsSchema,
 } from "../schemas";
 import { browseListings, createListing, deleteMedia, getOwned, getWants, myListings, registerMedia, rejectEstimate, setWants, submitListing, updateListing, viewListing, withdrawListing, approveListing } from "../services/listings";
 import { ownerView, mediaView } from "../services/listing-views";
 import { listNotifications, markRead } from "../services/notifications";
+import { createValuationReport, listValuationReports } from "../services/valuation-reports";
 import { acceptOffer, cancelConfirmedOffer, confirmReceived, declineOffer, getOfferForTrader, listOffersForTrader, setHandover } from "../services/offers";
 import { refreshMarketplace, runForTrader } from "../services/matching";
 import { authenticate, createTrader, renameTrader, toPublicTrader, type TraderRow } from "../services/traders";
@@ -43,6 +45,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   const limitAuth = limitPerMinute(ctx.config.rateLimit.authPerMin, ctx.clock);
   const limitUploads = limitPerMinute(ctx.config.rateLimit.uploadsPerMin, ctx.clock);
   const limitSubmissions = limitPerMinute(ctx.config.rateLimit.submitPerMin, ctx.clock);
+  const limitValuationReports = limitPerMinute(ctx.config.rateLimit.valuationReportsPerMin, ctx.clock);
 
   app.get("/health", async () => ({ status: "ok" }));
 
@@ -85,12 +88,21 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     api.get("/listings/:id", async (req) => viewListing(ctx, me(req), idOf(req)));
     api.patch("/listings/:id", async (req) => ownerView(ctx, await updateListing(ctx, me(req), idOf(req), parse(patchListingSchema, req.body))));
     api.post("/listings/:id/submit", { onRequest: async (req) => limitSubmissions(me(req)) }, async (req, reply) => reply.code(202).send(await ownerView(ctx, await submitListing(ctx, me(req), idOf(req)))));
+    api.post("/listings/:id/valuation-reports", { onRequest: async (req) => limitValuationReports(me(req)) }, async (req, reply) => {
+      const report = await createValuationReport(ctx, idOf(req), me(req), parse(valuationReportSchema, req.body));
+      return reply.code(202).send(report);
+    });
     api.post("/listings/:id/approve", async (req) =>
       ownerView(ctx, await approveListing(ctx, me(req), idOf(req), parse(approveSchema, req.body ?? {}))));
     api.post("/listings/:id/reject", async (req) => ownerView(ctx, await rejectEstimate(ctx, me(req), idOf(req))));
     api.post("/listings/:id/withdraw", async (req) => ownerView(ctx, await withdrawListing(ctx, me(req), idOf(req))));
     api.get("/listings/:id/wants", async (req) => getWants(ctx, me(req), idOf(req)));
     api.put("/listings/:id/wants", async (req) => setWants(ctx, me(req), idOf(req), parse(wantsSchema, req.body)));
+
+    api.get("/admin/valuation-reports", async (req) => {
+      if (!ctx.config.adminTraderIds.includes(me(req))) throw new AppError(403, "forbidden", "This account is not configured as an administrator.");
+      return { items: await listValuationReports(ctx, parse(valuationReportsQuerySchema, req.query)) };
+    });
 
     api.post("/listings/:id/media", { onRequest: async (req) => limitUploads(me(req)) }, async (req, reply) => {
       const listingId = idOf(req);
