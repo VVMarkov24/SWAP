@@ -19,7 +19,9 @@ export interface LlmClient {
 export class AnthropicLlmClient implements LlmClient {
   private readonly client: Anthropic;
   constructor(apiKey: string) {
-    this.client = new Anthropic({ apiKey, maxRetries: 1 });
+    // Valuation jobs already retry transient failures. One tracked SDK attempt keeps
+    // the spend reservation aligned with the call the budgeted wrapper can observe.
+    this.client = new Anthropic({ apiKey, maxRetries: 0 });
   }
   create(call: LlmCall): Promise<Anthropic.Message> {
     return this.client.messages.create(call.params, { signal: call.signal, timeout: call.timeoutMs });
@@ -35,9 +37,8 @@ export class VerifierUnavailableError extends Error {
 }
 
 /**
- * One budgeted model call. Reserves the worst case first (throws BudgetExceededError if it doesn't fit),
- * records the real cost from usage, and if the call fails after it may have been billed, records the
- * worst case as exposure instead of silently writing it off.
+ * One budgeted model call. Reserves worst-case spend before calling the provider, settles actual usage
+ * on success, and charges the reservation as exposure when a started call fails.
  */
 export async function budgetedCall(
   llm: LlmClient,
@@ -49,20 +50,21 @@ export async function budgetedCall(
 ): Promise<Anthropic.Message> {
   const model = call.params.model;
   const worst = worstCaseCost(model, estInputTokens, call.params.max_tokens, maxSearches);
-  budget.assertCanSpend(worst);
+  if (parentSignal.aborted) throw parentSignal.reason ?? new Error("valuation cancelled");
+  const reservation = budget.reserve(worst);
   const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(call.timeoutMs)]);
   let msg: Anthropic.Message;
   try {
     msg = await llm.create({ ...call, signal });
   } catch (err) {
-    budget.record({ purpose: call.purpose, model, usd: worst, exposure: true, inputTokens: 0, outputTokens: 0, searches: 0 });
+    budget.settle(reservation, { purpose: call.purpose, model, usd: worst, exposure: true, inputTokens: 0, outputTokens: 0, searches: 0 });
     if (parentSignal.aborted) throw parentSignal.reason ?? err;
     if (err instanceof Anthropic.BadRequestError || err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
       throw err; // configuration bugs: surface loudly
     }
     throw new VerifierUnavailableError(`model call ${call.purpose} failed`, err);
   }
-  budget.record({
+  budget.settle(reservation, {
     purpose: call.purpose,
     model,
     usd: costOfUsage(model, msg.usage),

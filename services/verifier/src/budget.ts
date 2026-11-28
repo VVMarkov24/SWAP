@@ -10,41 +10,98 @@ export class BudgetExceededError extends Error {
   }
 }
 
+export type SpendReservation = { readonly id: number; readonly day: string; readonly ownerId: string; readonly usd: number };
+
+type DailySpend = { perOwner: Map<string, number>; total: number; heldByOwner: Map<string, number>; heldTotal: number };
+
 export class DailyLedger {
-  private day = "";
-  private perOwner = new Map<string, number>();
-  private total = 0;
+  private days = new Map<string, DailySpend>();
+  private nextReservationID = 0;
+  private activeReservations = new Map<number, SpendReservation>();
+
   constructor(private readonly now: () => Date = () => new Date()) {}
 
-  private roll(): void {
-    const d = this.now().toISOString().slice(0, 10);
-    if (d !== this.day) {
-      this.day = d;
-      this.perOwner.clear();
-      this.total = 0;
+  private currentDay(): string {
+    return this.now().toISOString().slice(0, 10);
+  }
+
+  private daySpend(day: string): DailySpend {
+    let spend = this.days.get(day);
+    if (!spend) {
+      spend = { perOwner: new Map(), total: 0, heldByOwner: new Map(), heldTotal: 0 };
+      this.days.set(day, spend);
     }
+    return spend;
   }
+
   spentBy(ownerId: string): number {
-    this.roll();
-    return this.perOwner.get(ownerId) ?? 0;
+    return this.days.get(this.currentDay())?.perOwner.get(ownerId) ?? 0;
   }
+
   spentTotal(): number {
-    this.roll();
-    return this.total;
+    return this.days.get(this.currentDay())?.total ?? 0;
   }
-  add(ownerId: string, usd: number): void {
-    this.roll();
-    this.perOwner.set(ownerId, (this.perOwner.get(ownerId) ?? 0) + usd);
-    this.total += usd;
+
+  reserve(ownerId: string, usd: number, ownerCapUsd: number, globalCapUsd: number): SpendReservation {
+    const day = this.currentDay();
+    const spend = this.daySpend(day);
+    const ownerUsed = (spend.perOwner.get(ownerId) ?? 0) + (spend.heldByOwner.get(ownerId) ?? 0);
+    const ownerRemaining = ownerCapUsd - ownerUsed;
+    if (usd > ownerRemaining) throw new BudgetExceededError("owner", usd, ownerRemaining);
+    const globalRemaining = globalCapUsd - spend.total - spend.heldTotal;
+    if (usd > globalRemaining) throw new BudgetExceededError("global", usd, globalRemaining);
+
+    spend.heldByOwner.set(ownerId, (spend.heldByOwner.get(ownerId) ?? 0) + usd);
+    spend.heldTotal += usd;
+    const reservation = { id: ++this.nextReservationID, day, ownerId, usd };
+    this.activeReservations.set(reservation.id, reservation);
+    return reservation;
+  }
+
+  settle(reservation: SpendReservation, actualUsd: number): void {
+    if (!this.consumeReservation(reservation)) return;
+    const spend = this.days.get(reservation.day);
+    if (!spend) return;
+    const ownerHeld = (spend.heldByOwner.get(reservation.ownerId) ?? 0) - reservation.usd;
+    if (ownerHeld > 1e-12) spend.heldByOwner.set(reservation.ownerId, ownerHeld);
+    else spend.heldByOwner.delete(reservation.ownerId);
+    spend.heldTotal = Math.max(0, spend.heldTotal - reservation.usd);
+    spend.perOwner.set(reservation.ownerId, (spend.perOwner.get(reservation.ownerId) ?? 0) + actualUsd);
+    spend.total += actualUsd;
+    this.removeEmptyOldDay(reservation.day, spend);
+  }
+
+  release(reservation: SpendReservation): void {
+    if (!this.consumeReservation(reservation)) return;
+    const spend = this.days.get(reservation.day);
+    if (!spend) return;
+    const ownerHeld = (spend.heldByOwner.get(reservation.ownerId) ?? 0) - reservation.usd;
+    if (ownerHeld > 1e-12) spend.heldByOwner.set(reservation.ownerId, ownerHeld);
+    else spend.heldByOwner.delete(reservation.ownerId);
+    spend.heldTotal = Math.max(0, spend.heldTotal - reservation.usd);
+    this.removeEmptyOldDay(reservation.day, spend);
+  }
+
+  private removeEmptyOldDay(day: string, spend: DailySpend): void {
+    if (day !== this.currentDay() && spend.heldTotal === 0) this.days.delete(day);
+  }
+
+  private consumeReservation(reservation: SpendReservation): boolean {
+    const active = this.activeReservations.get(reservation.id);
+    if (active !== reservation) return false;
+    this.activeReservations.delete(reservation.id);
+    return true;
   }
 }
 
 export type CallRecord = { purpose: string; model: string; usd: number; exposure: boolean; inputTokens: number; outputTokens: number; searches: number };
 
-/** Budget for one valuation. Reserve before a call; settle with the real cost, or with the reservation as exposure if the cost is unknown. */
+/** A valuation reserves each call before awaiting the provider and settles it exactly once. */
 export class ValuationBudget {
   readonly calls: CallRecord[] = [];
   private spent = 0;
+  private held = 0;
+  private activeReservations = new Map<number, SpendReservation>();
 
   constructor(
     private readonly capUsd: number,
@@ -58,19 +115,28 @@ export class ValuationBudget {
     return this.spent;
   }
 
-  /** Throws BudgetExceededError if the worst case of the next call would cross any cap. */
-  assertCanSpend(worstCaseUsd: number): void {
-    const v = this.capUsd - this.spent;
-    if (worstCaseUsd > v) throw new BudgetExceededError("valuation", worstCaseUsd, v);
-    const o = this.ownerCapUsd - this.ledger.spentBy(this.ownerId);
-    if (worstCaseUsd > o) throw new BudgetExceededError("owner", worstCaseUsd, o);
-    const g = this.globalCapUsd - this.ledger.spentTotal();
-    if (worstCaseUsd > g) throw new BudgetExceededError("global", worstCaseUsd, g);
+  reserve(worstCaseUsd: number): SpendReservation {
+    const remaining = this.capUsd - this.spent - this.held;
+    if (worstCaseUsd > remaining) throw new BudgetExceededError("valuation", worstCaseUsd, remaining);
+    const reservation = this.ledger.reserve(this.ownerId, worstCaseUsd, this.ownerCapUsd, this.globalCapUsd);
+    this.held += worstCaseUsd;
+    this.activeReservations.set(reservation.id, reservation);
+    return reservation;
   }
 
-  record(rec: CallRecord): void {
-    this.calls.push(rec);
-    this.spent += rec.usd;
-    this.ledger.add(this.ownerId, rec.usd);
+  settle(reservation: SpendReservation, record: CallRecord): void {
+    if (this.activeReservations.get(reservation.id) !== reservation) return;
+    this.activeReservations.delete(reservation.id);
+    this.held = Math.max(0, this.held - reservation.usd);
+    this.spent += record.usd;
+    this.ledger.settle(reservation, record.usd);
+    this.calls.push(record);
+  }
+
+  release(reservation: SpendReservation): void {
+    if (this.activeReservations.get(reservation.id) !== reservation) return;
+    this.activeReservations.delete(reservation.id);
+    this.held = Math.max(0, this.held - reservation.usd);
+    this.ledger.release(reservation);
   }
 }
