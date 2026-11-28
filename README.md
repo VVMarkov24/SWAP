@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="docs/assets/banner.jpg" alt="swap — Get what you want. Give what you don't." width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/banner-dark.png">
+  <img src="docs/assets/brand/banner-light.png" alt="SWAP Chain Link logo and wordmark" width="100%">
+</picture>
 
 # swap
 
@@ -54,7 +57,7 @@ Nobody here can swap directly. SWAP finds the loop, everyone accepts, and each p
   </tr>
 </table>
 
-[Earlier build screenshots](docs/assets/screenshots)
+[More app screenshots](docs/assets/screenshots) · [Design system and logo assets](docs/design-system.md)
 
 ## Features
 
@@ -81,7 +84,7 @@ make open        # open in Xcode, then Run (⌘R) on an iPhone simulator
 make test-core   # 71 engine tests, about a second
 make eval-ai     # on-device intelligence fixtures without model calls
 make build       # build the app for the simulator
-make test-ui     # 6 end-to-end UI flows
+make test-ui     # end-to-end UI tests
 ```
 
 > [!TIP]

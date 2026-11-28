@@ -2,28 +2,9 @@
 
 SWAP is a cashless exchange app for LiberHack 2026 (Burgas). A person offers one item they no longer need, marks which listed items they would genuinely accept instead, and SWAP finds circular trades across 2+ people (A→B→C→A) so nobody needs a direct match. Nothing moves until everyone in a cycle accepts. Read [the product brief](product-brief.md) sections 6, 6A-A, 6A-D, 7, 8 for the product rules — they are binding (no fake matches, match ≠ accepted ≠ completed, decline/expiry/withdrawal invalidates proposals, never allocate an item twice, AI never fabricates inventory or consent).
 
-## Brand (locked — do not redesign)
-- Name: **swap** (wordmark lowercase, SF Pro Display Bold, tracking −4%). Logo: two chunky rounded arrows forming a circle, clockwise. Geometry in `docs/assets/brand/logo-mark.svg` (viewBox 100): top arc `M23.69 40.42 A28 28 0 0 1 71.45 32`, stroke 12.5 round cap + filled head triangle `79.81,41.96 80.64,24.28 62.26,39.72` (round join, stroke 4); bottom arc is the same rotated 180° about (50,50). Top arrow = deep colour, bottom arrow = light colour. App icon: `docs/assets/brand/AppIcon-1024.png` (Emerald gradient tile, white + Mint arrows).
-- Feel: **quiet luxury, very clean, native iOS 26+ Liquid Glass**. Think Apple Wallet × Aesop. Lots of air, few colours, perfect alignment, soft depth. No yellow anywhere.
+## Brand
 
-### Colour tokens (light / dark)
-| Token | Light | Dark | Use |
-|---|---|---|---|
-| evergreen | #0B3D2E | #0B3D2E | deep brand, top arrow, primary buttons bg in light |
-| emerald | #157A5C | #2FB383 | brand accent, links, selected |
-| jade | #2FB383 | #3FCF9A | success, accepted, bottom arrow |
-| mint | #9EE8C8 | #9EE8C8 | soft highlights, glass tints |
-| pearl (bg) | #F4F6F3 | #06110D | app background |
-| paper (surface) | #FFFFFF | #0E1C17 | cards |
-| ink (text) | #0B1A15 | #EEF3F0 | primary text |
-| stone (secondary text) | #5E6B65 | #9AA8A1 | secondary text |
-| hairline | #E1E7E2 | #1F2E28 | separators |
-| clay | #B5483A | #E0705F | decline / destructive ONLY |
-Backgrounds get a subtle emerald→mint radial glow (low opacity) behind glass so the glass reads. Never pure flat white screens.
-
-### Type
-- Large titles and hero numbers: **New York** (`.font(.system(.largeTitle, design: .serif))`, weight semibold) — the luxury note.
-- Everything else: SF Pro (`.default`), Dynamic Type everywhere. Codes, counts, timers: `.monospacedDigit()` / SF Mono.
+Use the **07B Chain Link** and lowercase **swap** wordmark. See the [current design system](design-system.md) for artwork, colour tokens and typography.
 
 ### Glass + motion
 - Use native Liquid Glass: `glassEffect(.regular.tint(...).interactive())`, `GlassEffectContainer`, `.buttonStyle(.glass)` / `.glassProminent` tinted evergreen, native `TabView` (gets glass tab bar automatically), `.searchable`, sheets with glass. Fall back gracefully only if an API is missing.

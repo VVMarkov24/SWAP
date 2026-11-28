@@ -74,22 +74,9 @@ If **no** loop exists, SWAP says so and suggests which items to add to open one.
 
 ## 7. Design
 
-- **Feel:** quiet luxury in native iOS 26 Liquid Glass, somewhere between Apple Wallet and Aesop. Lots of space, few colours, soft depth.
-- **Logo:** two chunky rounded arrows forming a clockwise circle, in deep green on top and light green below. The wordmark is a lowercase **swap**. No yellow anywhere.
-- **Colours:**
-
-  | Token | Light | Dark | Use |
-  |---|---|---|---|
-  | Evergreen | `#0B3D2E` | `#0B3D2E` | Brand colour, primary buttons |
-  | Emerald | `#157A5C` | `#2FB383` | Accent, links, selected |
-  | Jade | `#2FB383` | `#3FCF9A` | Success, accepted |
-  | Mint | `#9EE8C8` | `#9EE8C8` | Highlights, glass tints |
-  | Pearl | `#F4F6F3` | `#06110D` | Background |
-  | Clay | `#B5483A` | `#E0705F` | Decline and destructive actions only |
-
-- **Type:** New York serif for large titles and big numbers, SF Pro for everything else, and monospaced digits for codes and timers. Dynamic Type throughout.
-- **Motion:** spring animations only, haptics on chips, accept, confirm and decline. Reduce Motion is respected.
-- **Assets:** [`assets/brand/logo-mark.svg`](assets/brand/logo-mark.svg), [`assets/brand/AppIcon-1024.png`](assets/brand/AppIcon-1024.png).
+- **Loop Line** pairs warm, matte surfaces with bold rounded headings and a green route that shows how items move between traders. The system tab bar uses native iOS Liquid Glass.
+- The **07B Chain Link** uses two interlocking links to represent connected trades. The lowercase **swap** wordmark sits alongside it in heavy rounded type.
+- See the [design system](design-system.md) for light and dark artwork, typography, motion and colour tokens.
 
 ## 8. How it's built
 
@@ -157,7 +144,6 @@ docs/                    this documentation, brand assets, screenshots
 
 - **SWAP Live:** the web companion. Join by QR code, pick preferences, receive an offer, accept and hand over. Also an organiser console (create a session, open and close collection, run the real matching, watch decisions come in) and a public presenter view. This is the stage demo: under a minute with the audience, inside a 5-minute pitch.
 - **Real-device testing** and a rehearsal run before the pitch.
-- **Update the brand book** to the green brand. The old file still shows the earlier logo.
 - **Later:** sync between real devices (today the community runs on one phone with test participants), several items per person, trust and reputation.
 
 ## 12. What we deliberately don't claim

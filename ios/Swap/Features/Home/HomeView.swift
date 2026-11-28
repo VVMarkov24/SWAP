@@ -67,18 +67,7 @@ struct HomeView: View {
 
     private var topBar: some View {
         HStack(spacing: Space.s) {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(Color.swapGreen)
-                    .overlay(Circle().strokeBorder(Color.ink, lineWidth: 4))
-                    .frame(width: 20, height: 20)
-                Text("swap")
-                    .font(.system(size: 30, weight: .black, design: .rounded))
-                    .tracking(-1)
-                    .foregroundStyle(Color.ink)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Swap")
+            BrandLockup(size: 30)
             .accessibilityAddTraits(.isHeader)
             Spacer()
             iconButton("clock", label: "Activity") { router.showActivity = true }

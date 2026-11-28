@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `make eval-ai` for replaying intelligence fixtures locally.
 
 ### Changed
+- Adopted the 07B Chain Link logo across the iOS app and repository, with an updated app icon and light and dark wordmarks.
 - Wants suggestions use deterministic explanations grounded in the listing.
 
 ### Planned

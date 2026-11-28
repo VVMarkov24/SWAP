@@ -1,53 +1,39 @@
 # Design system
 
-**Feel:** quiet luxury in native iOS 26 Liquid Glass, somewhere between Apple Wallet and Aesop. Lots of space, few colours, perfect alignment and soft depth. **No yellow, anywhere.**
+Loop Line uses matte surfaces, bold rounded headings, and a green route that traces the movement of items. The iOS tab bar uses native Liquid Glass.
 
 ## Logo
 
 <p>
-  <img src="assets/brand/logo-mark.svg" width="96" alt="SWAP logo mark">
-  &nbsp;&nbsp;
+  <img src="assets/brand/banner-light.png" width="440" alt="SWAP Chain Link and lowercase wordmark">
   <img src="assets/brand/AppIcon-1024.png" width="96" alt="SWAP app icon">
 </p>
 
-- **Mark:** two chunky rounded arrows forming a clockwise circle. The top arrow is the deep colour and the bottom arrow the light colour. Geometry is in [`logo-mark.svg`](assets/brand/logo-mark.svg) (viewBox 100, stroke 12.5, round caps).
-- **Wordmark:** lowercase **swap** in SF Pro Display Bold with −4% tracking.
-- **App icon:** an Emerald gradient tile with white and Mint arrows.
-- **In code:** `LogoMark` in `DesignSystem/LogoMark.swift`, which animates on onboarding.
+- **07B Chain Link:** two rounded links weave through each other. Use the [ink and green mark](assets/brand/logo-mark.svg) on light surfaces and the [cream and green mark](assets/brand/logo-mark-light.svg) on dark surfaces.
+- **Wordmark:** lowercase **swap** in the system rounded black weight. Keep the gap between the mark and wordmark tight, and center the mark against the body of the letters.
+- **App icon:** cream and bright green links on a dark ink tile. Use the [1024 px artwork](assets/brand/AppIcon-1024.png).
+- **SwiftUI:** the shared logo lives in [LogoMark.swift](../ios/Swap/DesignSystem/LogoMark.swift).
 
-## Colour tokens
+## Colour
 
-Defined in `DesignSystem/Tokens.swift`. Never hard-code colours.
+[Tokens.swift](../ios/Swap/DesignSystem/Tokens.swift) defines the adaptive colours used by the app.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| evergreen | `#0B3D2E` | `#0B3D2E` | Brand colour, top arrow, primary buttons |
-| emerald | `#157A5C` | `#2FB383` | Accent, links, selected |
-| jade | `#2FB383` | `#3FCF9A` | Success, accepted, bottom arrow |
-| mint | `#9EE8C8` | `#9EE8C8` | Soft highlights, glass tints |
-| pearl | `#F4F6F3` | `#06110D` | App background |
-| paper | `#FFFFFF` | `#0E1C17` | Cards |
-| ink | `#0B1A15` | `#EEF3F0` | Primary text |
-| stone | `#5E6B65` | `#9AA8A1` | Secondary text |
-| hairline | `#E1E7E2` | `#1F2E28` | Separators |
-| clay | `#B5483A` | `#E0705F` | Decline and destructive actions **only** |
+| `bone` | `#F2EFE6` | `#0D1712` | Page background |
+| `boneDeep` | `#E3DECF` | `#24342B` | Sticker tiles and muted fills |
+| `card` | `#FFFFFF` | `#16231C` | Cards |
+| `ink` | `#0D1712` | `#F2EFE6` | Primary text and neutral logo link |
+| `stone` | `#6B6F68` | `#9AA39C` | Secondary text |
+| `swapGreen` | `#00A862` | `#1ED67F` | Primary actions, trade routes and green logo link |
+| `lilac` | `#B9B2FF` | `#9F97FF` | Incoming items and other traders |
+| `clay` | `#C8553D` | `#C8553D` | Declines and destructive actions |
 
-Backgrounds get a subtle emerald-to-mint radial glow (`GlowBackground`) so the glass has something to read against. A screen is never flat white.
+## Typography and motion
 
-## Type
+- Use heavy system rounded type for headings and Dynamic Type for interface copy.
+- Set codes, counts and timers with monospaced digits.
+- Use spring motion and respect Reduce Motion. Give haptic feedback when a trader selects, accepts, confirms or declines.
+- Use station dots and item stickers to identify each part of a trade route.
 
-- **New York** (serif, semibold) for large titles and hero numbers. This is the luxury note.
-- **SF Pro** for everything else, with Dynamic Type throughout.
-- **Monospaced digits** for codes, counts and timers.
-
-## Glass and motion
-
-- Native Liquid Glass: `glassEffect(.regular.tint(…).interactive())`, `GlassEffectContainer`, `.glass` and `.glassProminent` buttons, the system glass tab bar, and `.searchable`.
-- **Springs only:** `.smooth`, `.snappy` and `.bouncy(extraBounce: 0.1)`. Also `matchedGeometryEffect`, `.contentTransition(.numericText())` and `symbolEffect`.
-- **Haptics:** selection on chips, success on accept and confirm, warning on decline.
-- **Cycle ring** (`CycleRing.swift`): participants sit around a circle and the item hops along the arrows. Labels hide at accessibility text sizes.
-- **Accessibility:** Reduce Motion swaps hops for fades, and every control has a label.
-
-## Screens
-
-See [`assets/screenshots/`](assets/screenshots): 21 light-mode screens and 4 dark-mode screens.
+See the [app screenshots](assets/screenshots) for examples.

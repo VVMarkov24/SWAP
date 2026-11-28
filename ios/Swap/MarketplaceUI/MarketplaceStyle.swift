@@ -55,13 +55,7 @@ struct MarketHeading: View {
 
 struct MarketWordmark: View {
     var body: some View {
-        HStack(spacing: 8) {
-            Circle().fill(Color.swapGreen).frame(width: 20, height: 20)
-                .overlay(Circle().strokeBorder(Color.ink, lineWidth: 4))
-                .accessibilityHidden(true)
-            Text("swap").font(.rounded(30, .black, relativeTo: .largeTitle)).tracking(-1)
-        }
-        .accessibilityElement(children: .combine)
+        BrandLockup(size: 30)
     }
 }
 
