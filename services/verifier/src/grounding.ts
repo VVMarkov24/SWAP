@@ -94,6 +94,44 @@ export function priceInText(price: number, text: string): boolean {
   return numbersIn(text).some((n) => Math.abs(n - price) < 0.011);
 }
 
+const CURRENCY_NAMES: Record<string, string[]> = {
+  EUR: ["EUR", "EURO", "EUROS", "€"],
+  BGN: ["BGN", "LEV", "LEVA", "ЛВ", "ЛВ."],
+  USD: ["USD", "$"],
+  GBP: ["GBP", "£"],
+  RON: ["RON", "LEI"],
+  PLN: ["PLN", "ZŁ"],
+  CZK: ["CZK", "KČ"],
+  HUF: ["HUF", "FT"],
+  CHF: ["CHF"],
+  RSD: ["RSD", "ДИН"],
+  MKD: ["MKD", "ДЕН"],
+  TRY: ["TRY", "₺"],
+};
+
+const PRICE_NUMBER = String.raw`(?:\d{1,3}(?:[ .,  ]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)`;
+
+function currencyAmountInText(price: number, currency: string, text: string): boolean {
+  const normalized = normalizeCurrency(currency);
+  const aliases = CURRENCY_NAMES[normalized];
+  if (!aliases) return false;
+  const currencyPattern = aliases
+    .map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|");
+  const marker = String.raw`(?:${currencyPattern})`;
+  const patterns = [
+    new RegExp(String.raw`(?:^|[^\p{L}\p{N}])${marker}\s*${PRICE_NUMBER}(?=$|[^\p{L}\p{N}])`, "giu"),
+    new RegExp(String.raw`(?:^|[^\p{L}\p{N}])${PRICE_NUMBER}\s*${marker}(?=$|[^\p{L}\p{N}])`, "giu"),
+  ];
+  return patterns.some((pattern) => [...text.normalize("NFKC").matchAll(pattern)].some((match) =>
+    !/[-−]\s*\d/u.test(match[0]) && numbersIn(match[0]).some((amount) => Math.abs(amount - price) < 0.011),
+  ));
+}
+
+function hasNonComparableTerms(quote: string): boolean {
+  return /\b(?:deposit|rental|rent|hire|monthly|weekly|daily|per\s+(?:month|week|day)|used|second[ -]hand|pre[ -]owned|refurb(?:ished)?|installments?|down\s+payment)\b|\/\s*(?:month|week|day)\b/iu.test(quote);
+}
+
 /** Model-code-like tokens ("WH-1000XM5" -> "wh1000xm5") used to check an offer is the same product. */
 export function identTokens(model: string | undefined): string[] {
   if (!model) return [];
@@ -104,6 +142,13 @@ export function identTokens(model: string | undefined): string[] {
 }
 
 const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9Ѐ-ӿ]/g, "");
+
+function identifiesModel(tokens: string[], quote: string, sourceTitle?: string): boolean {
+  if (!tokens.length) return true;
+  const quoteText = compact(quote);
+  const titleText = compact(sourceTitle ?? "");
+  return tokens.every((token) => quoteText.includes(token)) || tokens.every((token) => titleText.includes(token));
+}
 
 export type GroundedOffer = { url: string; title: string; amount: number; originalAmount: number; originalCurrency: string; retrievedAt: string; domain: string };
 export type RejectedOffer = { url: string; reason: string };
@@ -127,6 +172,10 @@ export function verifyOffers(
     if (!q || q.length > 400) return { reason: "quote_missing" };
     if (!ev.texts.some((t) => normText(t).includes(q))) return { reason: "quote_not_on_page" };
     if (!(price > 0) || !priceInText(price, quote)) return { reason: "price_not_in_quote" };
+    if (hasNonComparableTerms(quote) || /(?:^|[^\d])[-−]\d[\d.,\s]*\s*(?:EUR|EURO|€|BGN|LEV|LEVA|ЛВ|\$|USD|GBP|£)\b/iu.test(quote)) {
+      return { reason: "non_comparable_offer" };
+    }
+    if (!currencyAmountInText(price, currency, quote)) return { reason: "currency_not_in_quote" };
     if (looksLikeInjection(quote)) return { reason: "instruction_text" };
     const amount = convert(price, normalizeCurrency(currency), ctx.targetCurrency);
     if (amount === undefined) return { reason: "currency_not_convertible" };
@@ -145,17 +194,14 @@ export function verifyOffers(
     }
     if (seen.has(r.key)) continue;
     const ev = evidence.get(r.key)!;
-    if (tokens.length) {
-      const hay = compact(`${o.productTitle} ${o.quote} ${ev.title ?? ""}`);
-      if (!tokens.some((t) => hay.includes(t))) {
-        rejected.push({ url: o.url, reason: "different_product" });
-        continue;
-      }
+    if (!identifiesModel(tokens, o.quote, ev.title)) {
+      rejected.push({ url: o.url, reason: "different_product" });
+      continue;
     }
     seen.add(r.key);
     accepted.push({
       url: o.url,
-      title: (ev.title ?? o.productTitle).slice(0, 160),
+      title: (ev.title ?? o.quote).slice(0, 160),
       amount: r.amount,
       originalAmount: o.price,
       originalCurrency: normalizeCurrency(o.currency),
@@ -170,7 +216,10 @@ export function verifyOffers(
   if (report.launchPrice) {
     const l = report.launchPrice;
     const r = check(l.url, l.quote, l.price, l.currency);
-    if ("amount" in r) launchPrice = r.amount;
+    if ("amount" in r) {
+      const ev = evidence.get(r.key)!;
+      if (identifiesModel(tokens, l.quote, ev.title)) launchPrice = r.amount;
+    }
   }
   return { accepted: kept, rejected, launchPrice };
 }
