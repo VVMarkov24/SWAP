@@ -26,6 +26,10 @@ The API defaults to `http://127.0.0.1:8787` with SQLite and local uploads. The d
 
 The verifier combines media and the seller's details, searches for recent product prices, estimates a used-value range, and can suggest revised listing text. An owner notification appears in `GET /me/notifications`. The listing is visible and eligible for matching only after the owner approves the estimate. Sources and valuation reasoning are visible to the owner.
 
+### Durable account foundation
+
+SQLite migration `0003_accounts` adds an account row for an existing device trader and a unique `(issuer, subject)` identity mapping. Linking is an internal service operation that accepts only server-verified identity claims; there is no public account or password endpoint yet. Existing device tokens, listings, wants, offers, and trader IDs remain unchanged. No identity provider is configured, and no login provider dependency is included.
+
 ### Estimate reports and admin review
 
 An authenticated trader can report an inaccurate visible estimate with `POST /listings/:id/valuation-reports` and `{ "reason": "...", "suggestedAmount": 120 }` (`suggestedAmount` is optional and uses the listing's currency). The report is private and idempotent per reporter and approved valuation. The API coalesces reports for the same listing version into one cache-bypassing verifier run on the original listing evidence; report prose is never sent to the verifier. Admin review produces `plausible`, `not_supported`, or `inconclusive` and never edits the listing or estimate. Evidence-backed outcomes require `VALUATION_PROVIDER=verifier`; mock mode is offline and will yield an inconclusive review.
