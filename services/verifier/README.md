@@ -1,0 +1,69 @@
+# @swap/verifier
+
+AI verification and valuation for SWAP listings. Implements `ValuationProvider` from `@swap/contracts`.
+The result goes to the trader, who must approve before the listing is published (the API owns that step).
+
+```ts
+import { createValuationProvider } from "@swap/verifier";
+const verifier = createValuationProvider(process.env, { onRunComplete: (m) => saveSpend(m) });
+const result = await verifier.valuate(submission, { signal }); // verifier.kind is "claude" or "mock"
+```
+
+- `ANTHROPIC_API_KEY` set: real pipeline. Unset: deterministic mock (no network, says "no AI was used", needs a purchase price).
+- Resolves with `ok` / `needs_more_info` / `rejected` for content outcomes. Rejects with `VerifierUnavailableError` on transient failures (network, 429/5xx, deadline): retry later. Throws at construction on bad config (e.g. a model with no known price).
+- CLI: `pnpm -C services --filter @swap/verifier valuate <submission.json>` (media paths relative to the JSON file).
+
+## Pipeline
+
+```mermaid
+flowchart TD
+  S[ListingSubmission] --> P{Deterministic pre-checks}
+  P -->|hard-blocked text| R[rejected]
+  P -->|no media / video without frames / unreadable| N[needs_more_info]
+  P --> M[Select <=8 photos + <=6 frames, downscale to 1280px JPEG, dedupe] --> C{Cache hit?}
+  C -->|yes| OUT[ValuationResult]
+  C --> A["(a) Vision: Opus 5.5, structured output, Zod, 1 repair"]
+  A -->|prohibited/unsafe/non-physical| R
+  A -->|refusal, invalid, mismatch, unidentifiable, bad photos| N
+  A --> B["(b) Price: Sonnet 5.5 + web_search/web_fetch (max 3+3)"]
+  B --> G[Grounding filter: URL returned by tools, quote on page, price in quote, same model, outlier drop]
+  G --> V["(c) Deterministic valuation in code"]
+  V -->|condition contradiction| N
+  V -->|no price reference| N
+  V --> D["(d) Polish: Haiku 5.5 + no-new-facts check"] --> OUT
+```
+
+(c) is plain code (`src/valuation.ts`): reference = grounded new price (or the seller's purchase price, low confidence) x category depreciation by age x used-market factor x condition (the worse of grade and defects) clamped to the new price; the range widens for low confidence, unknown age, price spread and volatile categories. Category parameters in `src/categories.ts` are heuristics, not market data.
+
+## Models and cost (estimates, not measured live)
+
+| Pass | Model | Typical tokens | Typical cost |
+|---|---|---|---|
+| (a) vision | `claude-opus-5-5`, effort medium | ~15k in (10 images x ~1.5k), ~3k out | ~$0.12 |
+| (b) price | `claude-sonnet-5-5`, effort medium | ~40k in, ~1.5k out, 2-3 searches | ~$0.12 |
+| (d) polish / repair | `claude-haiku-5-5`, effort low | ~1k in, ~0.3k out | <$0.001 |
+
+Typical ~$0.25 and 30-90 s per valuation (sequential a -> b -> d). Hard caps: $1.00/valuation, $3/owner/day, $50/day (in-memory). Prices from the claude-api skill list prices (2026-11-03); web search $10/1k. Derivation: image tokens ~ w*h/784; search input assumes results are re-read across server iterations.
+
+The basic `web_search_20250305` / `web_fetch_20250910` tools are used on purpose: the grounding filter needs the raw page text in the response, which dynamic filtering (`_20260209+`) routes through code execution.
+
+## Guardrails
+
+- Seller text and web pages are untrusted data: seller fields go to the model as escaped JSON in `<seller_submission>` (cannot close the tag); `ownerId`/`listingId` are never sent; injection patterns are flagged and cap confidence at medium. Seller free text cannot reach the valuation arithmetic.
+- Never invents a price or source: offers whose URL, quote or number can't be checked against tool results are dropped; no reference price -> `needs_more_info`. Every number in `reasoning` comes from code; it always says the estimate is not a guarantee.
+- Declared defects are always kept in `detectedDefects` (a model can't erase them) and lower the value.
+- Budgets fail closed (unknown model price -> config error); failed calls are recorded as exposure at worst case. Per-call timeouts + overall deadline + caller `AbortSignal`. Kill switch `VERIFIER_DISABLED=1`.
+- Media: local paths must resolve inside `VERIFIER_MEDIA_ROOT`; https only from allow-listed hosts, no redirects, 20 MB cap, decompression-bomb pixel limit.
+- Cache: identical submission + image hashes for 6 h; the key includes `ownerId`, so nothing crosses tenants. Logs carry hashed ids, counts, cost and timings only (no seller text, URLs or model text).
+
+## Video
+
+No ffmpeg is used. The iOS client should extract keyframes (AVFoundation `AVAssetImageGenerator`, e.g. 6 evenly spaced times, `maximumSize` 1280x1280, JPEG) and send them as `video_frame` assets with `sourceVideoId` and `atSeconds`. A `video` with no frames returns `needs_more_info`.
+
+## Limitations / TODO
+
+- No live run yet (no API key): fixtures are hand-authored in the API response shape. First live run must confirm response shapes and the cost estimate; then build the model/effort eval matrix (e.g. Haiku 5.5 for the price pass).
+- Ledger and cache are in-memory; multi-instance needs shared storage.
+- No FX feed: only EUR and BGN (fixed 1.95583) convert; other currencies are dropped.
+- Templates (reasoning, questions) are English only; model-written questions follow the seller's locale.
+- Skipped for time: ffmpeg extractor, Swift keyframe helper file, refusal fallbacks (`fallbacks` param; refusals fail closed to manual review instead), streaming, persisted cost records, fuller eval set (unknown-brand photos, extreme-age listing end to end, pause_turn continuation, BGN offers, tool error blocks).
