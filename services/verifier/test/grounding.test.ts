@@ -118,6 +118,35 @@ describe("web price evidence grounding", () => {
     }
   });
 
+  it("rejects Bulgarian deposits, rentals, used items and monthly payments but keeps a real Bulgarian price", () => {
+    const quotes = [
+      "Sony WH-1000XM5, депозит 349 лв.",
+      "Sony WH-1000XM5, 349 лв. под наем.",
+      "Sony WH-1000XM5 втора употреба, 349 лв.",
+      "Sony WH-1000XM5, месечна вноска 349 лв. на месец.",
+      "Sony WH-1000XM5, 349 лв./месец.",
+      "Sony WH-1000XM5, капаро 349 лв.",
+    ];
+    for (const quote of quotes) {
+      const result = verifyOffers(report([offer({
+        price: 349,
+        currency: "BGN",
+        quote,
+      })]), new Map([["shop.example/headphones", { texts: [quote] }]]), ctx);
+      expect(result.accepted, quote).toEqual([]);
+      expect(result.rejected[0]?.reason, quote).toBe("non_comparable_offer");
+    }
+
+    const validQuote = "Sony WH-1000XM5, цена: 682,99 лв.";
+    const accepted = verifyOffers(report([offer({
+      price: 682.99,
+      currency: "BGN",
+      quote: validQuote,
+    })]), new Map([["shop.example/headphones", { texts: [validQuote] }]]), ctx);
+    expect(accepted.accepted).toHaveLength(1);
+    expect(accepted.accepted[0]?.amount).toBeCloseTo(682.99 / 1.95583);
+  });
+
   it("requires a grounded model identity for launch prices too", () => {
     const result = verifyOffers(report([], {
       url,
