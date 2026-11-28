@@ -1,4 +1,5 @@
 import type { AppContext } from "../context";
+import { expireCustodyDeadlines } from "../services/delivery";
 import { runGlobal } from "../services/matching";
 import { dispatchPush } from "../services/notifications";
 import { expireDueOffers } from "../services/offers";
@@ -32,6 +33,7 @@ export function startScheduler(ctx: AppContext): { stop(): void } {
   every(ctx.config.valuation.pollMs, "estimate review jobs", async () => {
     await processDueEstimateReviews(ctx);
   });
+  every(ctx.config.valuation.pollMs, "custody deadlines", () => expireCustodyDeadlines(ctx));
   if (ctx.config.matchIntervalMs > 0) {
     every(ctx.config.matchIntervalMs, "matching pass", async () => {
       await expireDueOffers(ctx);

@@ -1,4 +1,3 @@
-import { randomInt } from "node:crypto";
 import type { AppContext, Tx } from "../context";
 import { conflict, notFound, AppError } from "../errors";
 import { iso, newId, withTx } from "../context";
@@ -7,6 +6,8 @@ import type { Option } from "../matching/types";
 import type { HandoverInput } from "../schemas";
 import { loadSummaries, ESTIMATE_NOTE } from "./listing-views";
 import { getTraders, toPublicTrader } from "./traders";
+
+import { deliveryView, isLegacyHandover, requireDeliveryConsent, startCustody } from "./delivery";
 
 export type OfferRow = OffersTable;
 export type ParticipantRow = OfferParticipantsTable;
@@ -168,6 +169,7 @@ export async function cancelOpenOffers(tx: Tx, ctx: AppContext, ids: string[], r
     .where("id", "in", ids)
     .where("status", "=", "open")
     .execute();
+  await tx.trx.deleteFrom("custody_deliveries").where("offer_id", "in", ids).where("offer_id", "in", tx.trx.selectFrom("offers").select("id").where("status", "=", "canceled")).execute();
   const ps = await tx.trx
     .selectFrom("offer_participants")
     .select(["offer_id", "trader_id"])
@@ -231,6 +233,10 @@ export async function acceptOffer(ctx: AppContext, traderId: string, offerId: st
     );
     const offer = await trx.selectFrom("offers").selectAll().where("id", "=", offerId).executeTakeFirstOrThrow();
 
+    if (offer.status === "open" && offer.expires_at > now) {
+      const participants = await trx.selectFrom("offer_participants").selectAll().where("offer_id", "=", offerId).execute();
+      await requireDeliveryConsent(tx, ctx, offer, participants, traderId);
+    }
     if (flipped === 0) {
       if (offer.status === "open" && offer.expires_at <= now) {
         await expireInTx(tx, ctx, offerId);
@@ -305,14 +311,7 @@ async function confirmInTx(tx: Tx, ctx: AppContext, offer: OfferRow, ps: Partici
     .executeTakeFirst();
   if (n(upd) !== 1) throw new Error("offer left open state during confirmation"); // cannot happen under the write lock
 
-  for (const p of ps) {
-    await trx
-      .updateTable("offer_participants")
-      .set({ handover_code: String(randomInt(0, 10_000)).padStart(4, "0") })
-      .where("offer_id", "=", offer.id)
-      .where("trader_id", "=", p.trader_id)
-      .execute();
-  }
+  await startCustody(tx, ctx, offer.id, ps);
 
   await cancelOpenOffersTouching(tx, ctx, { listingIds: itemIds, traderIds, exceptOfferId: offer.id }, REASON_ITEM_CONFIRMED);
   for (const p of ps) await tx.notify(p.trader_id, "offer_confirmed", { offerId: offer.id });
@@ -333,6 +332,7 @@ export async function declineOffer(ctx: AppContext, traderId: string, offerId: s
       const o = await tx.trx.selectFrom("offers").select("status").where("id", "=", offerId).executeTakeFirstOrThrow();
       return { ok: false, error: conflict("offer_not_open", `This offer is ${o.status} and can no longer be declined.`, { status: o.status }) };
     }
+    await tx.trx.deleteFrom("custody_deliveries").where("offer_id", "=", offerId).execute();
     const ps = await tx.trx.selectFrom("offer_participants").select("trader_id").where("offer_id", "=", offerId).orderBy("position").execute();
     for (const p of ps) if (p.trader_id !== traderId) await tx.notify(p.trader_id, "offer_declined", { offerId, declinedBy: traderId });
     return { ok: true };
@@ -351,6 +351,7 @@ export async function cancelConfirmedOffer(ctx: AppContext, traderId: string, of
       .set({ status: "canceled", cancel_reason: "Canceled by a participant before handover", updated_at: now })
       .where("id", "=", offerId)
       .where("status", "in", ["confirmed", "handover"])
+      .where((eb) => eb.not(eb.exists(eb.selectFrom("custody_deliveries").select("offer_id").where("offer_id", "=", offerId))))
       .where((eb) =>
         eb.not(
           eb.exists(
@@ -386,6 +387,7 @@ async function expireInTx(tx: Tx, ctx: AppContext, offerId: string): Promise<boo
     .where("expires_at", "<=", now)
     .executeTakeFirst();
   if (n(r) === 0) return false;
+  await tx.trx.deleteFrom("custody_deliveries").where("offer_id", "=", offerId).execute();
   const ps = await tx.trx.selectFrom("offer_participants").select("trader_id").where("offer_id", "=", offerId).orderBy("position").execute();
   for (const p of ps) await tx.notify(p.trader_id, "offer_expired", { offerId });
   return true;
@@ -405,7 +407,8 @@ export async function expireDueOffers(ctx: AppContext): Promise<number> {
 
 export async function setHandover(ctx: AppContext, traderId: string, offerId: string, input: HandoverInput): Promise<void> {
   await requireParticipant(ctx, offerId, traderId);
-  const before = await ctx.db.selectFrom("offers").select("status").where("id", "=", offerId).executeTakeFirstOrThrow();
+  const before = await ctx.db.selectFrom("offers").selectAll().where("id", "=", offerId).executeTakeFirstOrThrow();
+  if (!isLegacyHandover(before)) throw conflict("delivery_managed", "New swaps use the staffed custody pilot. Meetup and placeholder delivery cannot be arranged.");
   const details =
     input.method === "meetup"
       ? { place: input.place, at: input.at }
@@ -454,6 +457,8 @@ type ReceiveOutcome =
  */
 export async function confirmReceived(ctx: AppContext, traderId: string, offerId: string, code: string): Promise<void> {
   await requireParticipant(ctx, offerId, traderId);
+  const existing = await ctx.db.selectFrom("offers").selectAll().where("id", "=", offerId).executeTakeFirstOrThrow();
+  if (!isLegacyHandover(existing)) throw conflict("delivery_managed", "Only the custody operator can attest physical delivery for this swap.");
   const outcome = await withTx<ReceiveOutcome>(ctx, async (tx) => {
     const { trx } = tx;
     const now = iso(ctx);
@@ -572,13 +577,14 @@ export async function offerViews(ctx: AppContext, offers: OfferRow[], viewerId: 
   const byOffer = new Map<string, ParticipantRow[]>();
   for (const p of ps) (byOffer.get(p.offer_id) ?? byOffer.set(p.offer_id, []).get(p.offer_id)!).push(p);
 
-  return offers.map((o) => {
+  return Promise.all(offers.map(async (o) => {
     const rows = byOffer.get(o.id) ?? [];
     const me = rows.find((p) => p.trader_id === viewerId)!;
     const person = (id: string) => toPublicTrader(traders.get(id)!);
     const toMe = rows.find((p) => p.trader_id === me.give_to_id)!; // the receiver of my item holds the code I read out
-    const showCode = o.status === "handover"; // codes are meaningless once completed or canceled
+    const showCode = o.status === "handover" && isLegacyHandover(o); // codes are meaningless once completed or canceled
     return {
+      delivery: await deliveryView(ctx, o, rows, viewerId),
       id: o.id,
       status: o.status,
       size: o.size,
@@ -624,7 +630,7 @@ export async function offerViews(ctx: AppContext, offers: OfferRow[], viewerId: 
             }
           : undefined,
     };
-  });
+  }));
 }
 
 export { LIVE as LIVE_OFFER_STATUSES };

@@ -4,27 +4,21 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { acceptOffer, listOffersForTrader } from "../src/services/offers";
-import { setWants } from "../src/services/listings";
+import { sharedCustody } from "./helpers/custody";
 import { makeCtx, publish, tmpDir, trader } from "./helpers/fixtures";
 import type { AppContext } from "../src/context";
 
 const run = promisify(execFile);
 const worker = resolve(dirname(fileURLToPath(import.meta.url)), "helpers/race-worker.ts");
 
-/** A shares a1 with two 2-cycles (A-B and A-C). A has accepted both; B and C accept their offer at the same time. */
+/** The same reservation race now exercises consented three-person custody offers. */
 async function scenario(ctx: AppContext, tag: string) {
-  const [A, B, C] = await Promise.all([trader(ctx, `A${tag}`), trader(ctx, `B${tag}`), trader(ctx, `C${tag}`)]);
-  const a1 = await publish(ctx, A.trader.id, "a1", [100, 120]);
-  const b1 = await publish(ctx, B.trader.id, "b1", [100, 120]);
-  const c1 = await publish(ctx, C.trader.id, "c1", [100, 120]);
-  await setWants(ctx, B.trader.id, b1, { likes: [a1], request: "" });
-  await setWants(ctx, C.trader.id, c1, { likes: [a1], request: "" });
-  await setWants(ctx, A.trader.id, a1, { likes: [b1, c1], request: "" });
-  const offers = await listOffersForTrader(ctx, A.trader.id, "open");
-  for (const o of offers) await acceptOffer(ctx, A.trader.id, o.id);
-  const withB = offers.find((o) => o.you.receives.id === b1)!.id;
-  const withC = offers.find((o) => o.you.receives.id === c1)!.id;
-  return { A: A.trader.id, B: B.trader.id, C: C.trader.id, a1, withB, withC };
+  const s = await sharedCustody(ctx, tag);
+  for (const offerId of [s.withB, s.withC]) {
+    await acceptOffer(ctx, s.A, offerId);
+    await acceptOffer(ctx, s.D, offerId);
+  }
+  return s;
 }
 
 describe("race: two offers sharing an item complete at the same moment", () => {
@@ -38,7 +32,7 @@ describe("race: two offers sharing an item complete at the same moment", () => {
     const startAt = String(Date.now() + 2500); // leave time for both processes to boot
     const jobsFor = (pick: (r: (typeof rounds)[number]) => { traderId: string; offerId: string }) => JSON.stringify(rounds.map(pick));
     const launch = (jobs: string) =>
-      run(process.execPath, ["--import", "tsx", worker, dir, startAt, jobs], { cwd: resolve(dirname(worker), "../.."), timeout: 60_000 });
+      run(process.execPath, ["--import", "tsx", worker, dir, startAt, jobs, JSON.stringify(ctx.config.custodyPilot), ctx.config.adminTraderIds.join(",")], { cwd: resolve(dirname(worker), "../.."), timeout: 60_000 });
     const [r1, r2] = await Promise.all([
       launch(jobsFor((r) => ({ traderId: r.B, offerId: r.withB }))),
       launch(jobsFor((r) => ({ traderId: r.C, offerId: r.withC }))),
@@ -48,7 +42,7 @@ describe("race: two offers sharing an item complete at the same moment", () => {
 
     for (const [i, r] of rounds.entries()) {
       const offers = await ctx.db.selectFrom("offers").select(["id", "status"]).where("id", "in", [r.withB, r.withC]).execute();
-      const confirmed = offers.filter((o) => o.status === "confirmed");
+      const confirmed = offers.filter((o) => o.status === "handover");
       const canceled = offers.filter((o) => o.status === "canceled");
       expect(confirmed, `round ${i}`).toHaveLength(1);
       expect(canceled, `round ${i}`).toHaveLength(1);
@@ -72,7 +66,7 @@ describe("race: two offers sharing an item complete at the same moment", () => {
     const r = await scenario(ctx, "x");
     const results = await Promise.allSettled([acceptOffer(ctx, r.B, r.withB), acceptOffer(ctx, r.C, r.withC)]);
     expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
-    const confirmed = await ctx.db.selectFrom("offers").select("id").where("status", "=", "confirmed").execute();
+    const confirmed = await ctx.db.selectFrom("offers").select("id").where("status", "=", "handover").execute();
     expect(confirmed).toHaveLength(1);
   });
 });
