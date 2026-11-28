@@ -129,10 +129,14 @@ struct MarketplaceHome: View {
                     .id(offer.id)
             } else {
                 noLoop
+                    .id(journeyStep)
+                    .marketArrival()
             }
-            HStack(alignment: .top, spacing: 12) {
-                tile("Wants", icon: "heart.fill", tone: .lilac, tab: .wants)
-                tile("My item", icon: "shippingbox.fill", tone: .bone, tab: .myItem)
+            if active != nil || lastCompleted != nil {
+                HStack(alignment: .top, spacing: 12) {
+                    tile("Wants", icon: "heart.fill", tab: .wants)
+                    tile("My item", icon: "shippingbox.fill", tab: .myItem)
+                }
             }
         }
         .refreshable { try? await store.refresh() }
@@ -152,6 +156,11 @@ struct MarketplaceHome: View {
 
     private var unfinishedListing: MarketplaceListing? {
         store.myListings.first { ["draft", "needs_more_info", "rejected"].contains($0.status) }
+    }
+
+    private var journeyStep: Int {
+        guard approvalListing == nil, let item = publishedListing else { return 0 }
+        return item.wants?.likes.isEmpty == false ? 2 : 1
     }
 
     private var noLoop: some View {
@@ -193,12 +202,7 @@ struct MarketplaceHome: View {
                     navigation.tab = .myItem
                 }
             }
-            MarketCard {
-                MarketHeading(title: "Where to go")
-                Text("My item holds what you’re offering. Wants helps you choose and rank what you’d take. Swaps holds your offers and handover details.")
-                    .foregroundStyle(Color.stone)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            MarketplaceJourney(step: journeyStep) { tab in navigation.tab = tab }
         }
     }
 
@@ -217,19 +221,74 @@ struct MarketplaceHome: View {
         }
     }
 
-    private func tile(_ name: String, icon: String, tone: Sticker.Tone, tab: AppTab) -> some View {
+    private func tile(_ name: String, icon: String, tab: AppTab) -> some View {
         Button { navigation.tab = tab } label: {
-            MarketCard {
-                Sticker(item: nil, symbol: icon, tone: tone, size: 40)
-                HStack {
-                    Text(name).font(.rounded(16, .heavy))
-                    Spacer()
-                    Image(systemName: "arrow.right").fontWeight(.bold)
-                }
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 17, weight: .semibold))
+                Text(name).font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right").font(.caption.weight(.bold))
             }
             .foregroundStyle(Color.ink)
+            .padding(.vertical, 18)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .background(Color.boneDeep.opacity(0.45), in: .rect(cornerRadius: 18))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// The highlighted stop is the next part of this trader’s swap.
+private struct MarketplaceJourney: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let step: Int
+    let navigate: (AppTab) -> Void
+    private let names = ["My item", "Wants", "Swaps"]
+    private let symbols = ["shippingbox", "heart", "arrow.triangle.2.circlepath"]
+    private let destinations: [AppTab] = [.myItem, .wants, .swaps]
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(0..<3, id: \.self) { stop($0) }
+                }
+            } else {
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(0..<3, id: \.self) { index in
+                        stop(index).frame(maxWidth: .infinity)
+                    }
+                }
+                .background(alignment: .top) {
+                    Capsule().fill(Color.boneDeep).frame(height: 2)
+                        .padding(.horizontal, 48).offset(y: 24)
+                }
+            }
+        }
+        .padding(.vertical, 12)
+    }
+
+    private func stop(_ index: Int) -> some View {
+        Button { navigate(destinations[index]) } label: {
+            VStack(spacing: 8) {
+                Image(systemName: index < step ? "checkmark" : symbols[index])
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(index == step ? Color.onAccentInk : Color.ink)
+                    .frame(width: 46, height: 46)
+                    .background(index == step ? Color.swapGreen : Color.bone, in: .circle)
+                    .overlay(Circle().strokeBorder(index == step ? Color.swapGreen : Color.boneDeep, lineWidth: 2))
+                Text(names[index]).font(.footnote.weight(index == step ? .bold : .medium))
+                    .foregroundStyle(index == step ? Color.ink : Color.stone)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.vertical, 2)
+            .frame(minHeight: 76)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(names[index])
+        .accessibilityHint(index == step ? "Your next step" : "Opens \(names[index])")
     }
 }
 

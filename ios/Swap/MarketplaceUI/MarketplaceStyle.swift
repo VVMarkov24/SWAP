@@ -129,3 +129,40 @@ struct MarketplaceThumbnail: View {
         }
     }
 }
+
+/// Quiet paper surfaces leave the main action and actual items as the strongest elements.
+struct MarketPaper<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            .background(Color.card, in: .rect(cornerRadius: 24))
+    }
+}
+
+/// A listing joins the line once when it enters the result set.
+private struct MarketArrival: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var arrived = false
+    var order: Int
+    func body(content: Content) -> some View {
+        content
+            .opacity(arrived ? 1 : 0)
+            .offset(x: arrived || reduceMotion ? 0 : 14)
+            .task {
+                guard !arrived else { return }
+                if !reduceMotion {
+                    do { try await Task.sleep(for: .milliseconds(min(order, 4) * 45)) }
+                    catch { return }
+                }
+                withAnimation(reduceMotion ? Motion.reduced : .spring(response: 0.34, dampingFraction: 0.88)) {
+                    arrived = true
+                }
+            }
+    }
+}
+
+extension View {
+    func marketArrival(order: Int = 0) -> some View { modifier(MarketArrival(order: order)) }
+}
