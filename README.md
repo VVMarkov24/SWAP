@@ -96,6 +96,18 @@ make test-ui     # 6 end-to-end UI flows
 
 Want to see the 5-person loop right away? Follow the **[2-minute demo script](docs/demo-script.md)**.
 
+## Marketplace backend
+
+The HTTP API runs a shared marketplace with listing verification, explicit owner approval, ranked trade options, and handover. The iOS demo above uses its local store.
+
+```bash
+pnpm -C services install
+pnpm -C services demo                       # offline demo with 14 labelled test traders
+pnpm -C services --filter @swap/api start   # http://127.0.0.1:8787
+```
+
+For live valuation setup, media uploads and API routes, see the [backend guide](services/api/README.md).
+
 ## Repository layout
 
 ```
@@ -109,6 +121,10 @@ Want to see the 5-person loop right away? Follow the **[2-minute demo script](do
 │   │   └── Intelligence/        # on-device AI
 │   ├── SwapUITests/             # end-to-end flows
 │   └── Packages/SwapCore/       # models, matching engine, store, seed data + tests
+├── services/
+│   ├── api/                     # SQLite marketplace, offers, handover and notifications
+│   ├── contracts/               # shared listing and valuation types
+│   └── verifier/                # image and video evidence, web price research and valuation
 ├── docs/                        # product, architecture, design, testing, assets
 ├── .github/                     # CI, issue forms, PR template, CODEOWNERS, Dependabot
 └── Makefile                     # make help
@@ -145,13 +161,13 @@ These are enforced in code and tests, and every pull request is checked against 
 
 - **No fake matches** — proposals come only from real listings and confirmed picks.
 - **Match ≠ accepted ≠ completed.**
-- **No item or person in two live proposals.**
+- **At most one confirmed swap per item or person.** The marketplace may show several competing proposals.
 - **AI only suggests** — it never creates inventory or consents for anyone.
 - **Test participants are always labelled**, and simulated responses say so.
 - **No CO₂ or money-saved claims.**
 
 > [!NOTE]
-> This build runs on one device with a labelled community of 14 simulated test participants, so the full loop can be demoed alone. The matching itself is real: it runs on whatever you actually offer and pick. Sync between real devices is on the [roadmap](docs/roadmap.md).
+> The iOS demo runs on one device with a labelled community of 14 simulated test participants, so the full loop can be demoed alone. The matching itself is real: it runs on whatever you actually offer and pick. Sync between real devices is on the [roadmap](docs/roadmap.md).
 
 ## Roadmap
 

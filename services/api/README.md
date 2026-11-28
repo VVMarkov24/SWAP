@@ -3,18 +3,28 @@
 Backend for SWAP: listings with AI valuation, explicit wants, matching v2 (ranked options), offers with
 first-to-confirm-wins, handover codes, notifications outbox. Fastify + Kysely + SQLite (better-sqlite3), Zod on every input.
 
-## Run
+## Run locally
+
+Use Node 22 or newer and the pnpm version pinned in `services/package.json`.
 
 ```bash
-pnpm -C services install        # pnpm 12 on this machine needs: --pm-on-fail=ignore (workspace pins pnpm@10.23.0)
-cp services/api/.env.example services/api/.env   # optional; defaults work
-pnpm -C services --filter @swap/api start        # http://127.0.0.1:8787, SQLite in ./data, uploads in ./uploads
-pnpm -C services --filter @swap/api test
-pnpm -C services --filter @swap/api typecheck
+pnpm -C services install
+pnpm -C services demo
+pnpm -C services --filter @swap/api start
+pnpm -C services test
+pnpm -C services typecheck
 ```
 
-Env vars: see `.env.example` (all optional). The valuation provider is chosen in one place,
-`src/valuation/index.ts` (`createValuationProvider`). Only `mock` exists; `verifier` throws until wired.
+The API defaults to `http://127.0.0.1:8787` with SQLite and local uploads. The demo uses an isolated temporary store and synthetic listings. It exercises 14 traders, approval notifications, multiple pair offers, longer loops, a losing competing offer and code-confirmed meetup. Mock estimates are generated offline.
+
+### Live verification
+
+1. Copy `services/api/.env.example` to `services/api/.env`.
+2. Set `VALUATION_PROVIDER=verifier` and supply `ANTHROPIC_API_KEY` through the server environment or the ignored `.env`.
+3. Install FFmpeg and put it on `PATH` or set `VERIFIER_FFMPEG_PATH` in the API environment for server-side frame extraction. Clients can also upload still frames linked to the video.
+4. Start the API and submit a listing with a description and a video. Provide clear photos when useful. Record brand, model, usage time, purchase price and defects when known. The verifier can ask for more detail if the evidence is insufficient.
+
+The verifier combines media and the seller's details, searches for recent product prices, estimates a used-value range, and can suggest revised listing text. An owner notification appears in `GET /me/notifications`. The listing is visible and eligible for matching only after the owner approves the estimate. Sources and valuation reasoning are visible to the owner.
 
 ## Endpoints (all but the first two need `Authorization: Bearer <token>`)
 
@@ -31,7 +41,7 @@ Errors: `{ "error": { "code", "message", "details?" }, "requestId" }`.
 ```mermaid
 stateDiagram-v2
   [*] --> draft
-  draft --> submitted: submit (needs >=1 media)
+  draft --> submitted: submit with description and video in verifier mode
   submitted --> valuating: job picked up
   valuating --> awaiting_owner_approval: ok
   valuating --> needs_more_info
@@ -67,19 +77,18 @@ stateDiagram-v2
 - Nodes are published listings. Wants belong to the offered listing: edge A->B means "for A's item, its owner would take B's item" (explicit likes only).
 - Edge allowed only if owners differ and the value ranges are compatible: `either` (default) = ranges overlap OR midpoint gap |a-b|/max(a,b) <= 0.35
   (`VALUE_BAND_MODE` off|overlap|midpoint|either, `VALUE_BAND_TOLERANCE`). A listing with no estimate (or a different currency) skips the filter and ranks lower.
-- Option = simple cycle, length 2..5, each person once. Per trader: all 2-cycles through their listings; only if none (or `MATCH_ALWAYS_INCLUDE_LONGER=true`), cycles of length 3..5.
+- Option = simple cycle, length 2..5, each person once. Per trader: all 2-cycles through their listings; only if there are no eligible pairs (or `MATCH_ALWAYS_INCLUDE_LONGER=true`), cycles of length 3..5. Previously declined cycles are ineligible.
 - Ranking: shorter loop; then fully-estimated before partly-unestimated, then smaller max gap across legs (rounded to 1e-6); then better rank of the item the trader receives; then listing-id order. Capped at `MATCH_MAX_OPTIONS` (20).
-- Deterministic (no clock/random); a deterministic search budget bounds work. Global pass = deduplicated union over all traders; it runs on publish, on wants change, on `POST /me/offers/refresh` and every `MATCH_INTERVAL_MS`.
+- Deterministic (no clock/random); a deterministic search budget bounds work. A global pass combines options across traders on publish, wants updates, decline through the API and every `MATCH_INTERVAL_MS`. `POST /me/offers/refresh` searches from the caller’s listings. A longer loop found through one trader can be offered to every participant.
 - Offers: an item may be in several open offers but only one confirmed one. Confirm path: first statement is a conditional UPDATE (takes the SQLite write lock), items are reserved with compare-and-set, losers are canceled in the same transaction.
 
 ## Decisions to know
 
 - Wants are per listing (a trader may own several items). A person can only be in one confirmed offer at a time (others touching them are canceled).
 - Valuation job: in-process, retried with backoff, timeout, result validated with Zod; permanent failure returns the listing to `draft` + `valuation_failed` notification.
-- Estimates are always `isEstimate: true` with confidence; no guarantee or "money saved" fields exist. Purchase price, valuation reasoning and sources are owner-only. Seeded/test traders would carry `isTest` (flag exists, surfaced on offers).
+- Estimates are always `isEstimate: true` with confidence; no guarantee or "money saved" fields exist. Purchase price, valuation reasoning and sources are owner-only. The demo marks each test trader with `isTest`, which is also surfaced on offers.
 - Postgres: only the SQLite dialect exists (`migrations/sqlite/`, `createDb`). The swap is a Kysely dialect plus a `migrations/postgres/` folder, not zero work (notifications id, async transactions are already used).
 
-## TODO (not built)
+## Integration status
 
-SSE stream for notifications (the outbox table and `GET /me/notifications` exist), rate limiting of uploads/verification, seed script for the 14-person community,
-`openapi.yaml`, handover "report a problem"/dispute, APNs sender (`PushSink` seam in `context.ts`, `dispatchPush` in `services/notifications.ts`), real `verifier` provider.
+The server uses device tokens and a pollable notification outbox. iOS API integration, push delivery, public deployment, and carrier booking are pending. The delivery method records a handover preference. Use meetup codes for the full handover demo.
