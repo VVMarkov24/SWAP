@@ -185,15 +185,6 @@ nonisolated enum Lexicon {
 
     // MARK: Grounding
 
-    /// Connective words a model reason may use beyond the listing, request and category words.
-    /// Anything else (e.g. "premium", "bargain", "shape", "two-year-old") makes the reason fall back.
-    static let reasonGlue: Set<String> = [
-        "fit", "fits", "fitting", "match", "matches", "matching", "suit", "suits", "asked", "request", "requested",
-        "include", "includes", "including", "come", "comes", "offer", "offers", "listing", "listed", "item", "your",
-        "it", "its", "this", "these", "they", "there", "are", "was", "has", "have", "if", "when", "where", "who",
-        "about", "well", "too", "both", "each", "such", "than", "then", "here", "via", "per", "plus"
-    ]
-
     /// Words with no content in a deal-breaker ("no cables please"). Unlike `stopwords` this keeps
     /// "new", "used" and "set", which are real deal-breakers.
     static let dealBreakerFiller: Set<String> = [
