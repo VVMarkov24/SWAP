@@ -85,7 +85,7 @@ final class MarketplaceFlowTests: XCTestCase {
         for _ in 0..<3 where !reveal.isHittable { app.swipeUp() }
         XCTAssertTrue(reveal.waitForExistence(timeout: 10), app.debugDescription)
         reveal.tap()
-        XCTAssertTrue(app.staticTexts["Your mystery item"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["QA Mystery Camera"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(app.staticTexts["QA Mystery Camera"].exists, app.debugDescription)
         XCTAssertTrue(app.staticTexts["Estimated 90–110 EUR"].exists, app.debugDescription)
         let addMystery = app.buttons["Add to picks"]

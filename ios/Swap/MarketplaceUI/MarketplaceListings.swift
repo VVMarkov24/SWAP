@@ -157,6 +157,7 @@ private struct MarketplaceListingEditor: View {
     @State private var videoPick: PhotosPickerItem?
     @State private var working = false
     @State private var error: String?
+    @State private var showMoreDetails: Bool
 
     init(listing: MarketplaceListing?) {
         _input = State(initialValue: listing?.input ?? MarketplaceListingInput())
@@ -167,6 +168,9 @@ private struct MarketplaceListingEditor: View {
         _price = State(initialValue: listing?.purchasePrice.map { String($0.amount) } ?? "")
         _currency = State(initialValue: listing?.purchasePrice?.currency ?? "EUR")
         _defects = State(initialValue: listing?.declaredDefects.map(\.description).joined(separator: "\n") ?? "")
+        _showMoreDetails = State(initialValue: listing.map {
+            $0.brand != nil || $0.model != nil || $0.usageMonths != nil || $0.purchasePrice != nil || !$0.declaredDefects.isEmpty
+        } ?? false)
     }
 
     private var existingMedia: [MarketplaceMedia] {
@@ -180,7 +184,7 @@ private struct MarketplaceListingEditor: View {
         MarketPage(title: listingID == nil ? "Offer an item" : "Edit your item") {
             MarketCard {
                 MarketHeading(title: "Item details")
-                Text("Add a title to save a draft. For an estimate, include a description and a video showing the item, its condition and any defects.")
+                Text("Add a title to save a draft. For an estimate, add a description and media showing the item and its condition.")
                     .foregroundStyle(Color.stone)
                 TextField("Item title", text: $input.title).marketField().accessibilityIdentifier("market-item-title")
                 Picker("Category", selection: $input.category) {
@@ -188,21 +192,29 @@ private struct MarketplaceListingEditor: View {
                 }
                 TextField("Describe the item and its condition", text: $input.description, axis: .vertical)
                     .lineLimit(3...6).marketField().accessibilityIdentifier("market-item-description")
-                TextField("Brand (if known)", text: $brand).marketField()
-                TextField("Model (if known)", text: $model).marketField()
-                TextField("Months of use", text: $age).keyboardType(.numberPad).marketField()
-                HStack {
-                    TextField("Price paid", text: $price).keyboardType(.decimalPad).marketField()
-                    TextField("Currency", text: $currency)
-                        .textInputAutocapitalization(.characters).autocorrectionDisabled().marketField().frame(width: 96)
+                DisclosureGroup("More item details (optional)", isExpanded: $showMoreDetails) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        TextField("Brand (if known)", text: $brand).marketField()
+                        TextField("Model (if known)", text: $model).marketField()
+                        TextField("Months used (optional)", text: $age).keyboardType(.numberPad).marketField()
+                        Text("Original price is optional context. SWAP shows a separate estimated value after review.")
+                            .font(.footnote).foregroundStyle(Color.stone)
+                        HStack {
+                            TextField("Original price", text: $price).keyboardType(.decimalPad).marketField()
+                            TextField("Currency", text: $currency)
+                                .textInputAutocapitalization(.characters).autocorrectionDisabled().marketField().frame(width: 96)
+                        }
+                        TextField("Known defects, one per line (optional)", text: $defects, axis: .vertical)
+                            .lineLimit(2...5).marketField()
+                    }
+                    .padding(.top, 12)
                 }
-                TextField("Defects, one per line", text: $defects, axis: .vertical)
-                    .lineLimit(2...5).marketField()
+                .tint(Color.emerald)
             }
 
             MarketCard {
                 MarketHeading(title: "Photos and video")
-                Text("Show every side and any defects in a clear video. Add close-up photos if they help.")
+                Text("Add at least one photo or video to request an estimate. Live estimates also need a written description and a video showing the item, its condition and any defects.")
                     .foregroundStyle(Color.stone)
                 PhotosPicker(
                     selection: $videoPick, matching: .videos, preferredItemEncoding: .current
@@ -235,7 +247,7 @@ private struct MarketplaceListingEditor: View {
             if working { ProgressView("Saving…") }
             Button("Submit for verification") { Task { await save(submit: true) } }
                 .buttonStyle(.chunky)
-                .disabled(working || !canSave)
+                .disabled(working || !canSave || !hasSubmissionMedia)
             Button("Close") { dismiss() }.buttonStyle(.chunkySecondary).disabled(working)
         }
         .interactiveDismissDisabled(working)
@@ -254,6 +266,7 @@ private struct MarketplaceListingEditor: View {
     }
 
     private var canSave: Bool { (input.title.trimmingCharacters(in: .whitespacesAndNewlines).count) >= 3 }
+    private var hasSubmissionMedia: Bool { !existingMedia.isEmpty || videoPick != nil || !photoPicks.isEmpty }
 
     private func save(submit: Bool) async {
         guard !working else { return }
