@@ -35,4 +35,8 @@ describe("model configuration", () => {
     });
     expect(() => priceFor("claude-opus-5-5")).toThrow(/No price configured/);
   });
+
+  it.each(["__proto__", "constructor", "toString"])("rejects inherited price key %s", (model) => {
+    expect(() => priceFor(model)).toThrow(/No price configured/);
+  });
 });
