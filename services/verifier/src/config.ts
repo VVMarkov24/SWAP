@@ -33,6 +33,9 @@ const EnvSchema = z.object({
   VERIFIER_PRICE_BLOCKED_DOMAINS: csv,
   VERIFIER_MEDIA_ROOT: z.string().optional(),
   VERIFIER_MEDIA_ALLOWED_HOSTS: csv,
+  VERIFIER_FFMPEG_PATH: z.string().min(1).default("ffmpeg"),
+  VERIFIER_VIDEO_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
+  VERIFIER_MAX_VIDEO_SECONDS: z.coerce.number().positive().max(600).default(180),
   VERIFIER_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(6 * 3600),
   VERIFIER_DEFAULT_MARKET: z.string().length(2).default("BG"),
   VERIFIER_DEADLINE_MS: z.coerce.number().int().positive().default(240_000),
@@ -53,6 +56,9 @@ export type VerifierConfig = {
     maxFramesPerVideo: number;
     maxLongEdgePx: number;
     maxInputBytes: number;
+    ffmpegPath: string;
+    videoTimeoutMs: number;
+    maxVideoSeconds: number;
   };
   timeouts: { visionMs: number; searchMs: number; lightMs: number; deadlineMs: number };
   maxTokens: { vision: number; search: number; light: number };
@@ -91,6 +97,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       maxFramesPerVideo: 4,
       maxLongEdgePx: 1280,
       maxInputBytes: 20 * 1024 * 1024,
+      ffmpegPath: e.VERIFIER_FFMPEG_PATH,
+      videoTimeoutMs: e.VERIFIER_VIDEO_TIMEOUT_MS,
+      maxVideoSeconds: e.VERIFIER_MAX_VIDEO_SECONDS,
     },
     timeouts: { visionMs: 90_000, searchMs: 120_000, lightMs: 30_000, deadlineMs: e.VERIFIER_DEADLINE_MS },
     maxTokens: { vision: 12_000, search: 8_000, light: 2_000 },

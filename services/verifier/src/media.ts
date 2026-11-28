@@ -103,7 +103,13 @@ async function readBytes(asset: MediaAsset, cfg: VerifierConfig["media"], signal
     if (buf.length > cfg.maxInputBytes) throw new MediaError(asset.id, "too_large");
     return buf;
   }
-  // Local file: must resolve (after symlinks) inside the configured media root.
+  return readFile(await localMediaPath(asset, cfg, cfg.maxInputBytes));
+}
+
+/** Local decoders only receive files contained by the media root, including after symlink resolution. */
+export async function localMediaPath(asset: MediaAsset, cfg: VerifierConfig["media"], maxBytes: number): Promise<string> {
+  const uri = asset.uri.trim();
+  if (/^[a-z][a-z0-9+.-]*:/i.test(uri) && !uri.startsWith("file://")) throw new MediaError(asset.id, "not_allowed");
   if (!cfg.root) throw new MediaError(asset.id, "not_allowed");
   const raw = uri.startsWith("file://") ? fileURLToPath(uri) : uri;
   const root = await realpath(cfg.root).catch(() => {
@@ -115,8 +121,8 @@ async function readBytes(asset: MediaAsset, cfg: VerifierConfig["media"], signal
   if (resolved !== root && !resolved.startsWith(root + path.sep)) throw new MediaError(asset.id, "not_allowed");
   const st = await stat(resolved);
   if (!st.isFile()) throw new MediaError(asset.id, "unreadable");
-  if (st.size > cfg.maxInputBytes) throw new MediaError(asset.id, "too_large");
-  return readFile(resolved);
+  if (st.size > maxBytes) throw new MediaError(asset.id, "too_large");
+  return resolved;
 }
 
 /** Decode (format sniffed from bytes, not the declared mimeType), auto-rotate, downscale, re-encode as JPEG. */

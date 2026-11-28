@@ -14,6 +14,7 @@ import { PROMPT_VERSION } from "./prompts.ts";
 import { baseResult, declaredDefects, mergeDefects, reasoningText, rejectionText } from "./result.ts";
 import { cleanIdentifier, cleanModelText, hardBlockReason, looksLikeInjection } from "./safety.ts";
 import { ageInMonths, minConfidence, valuate, type Confidence } from "./valuation.ts";
+import { extractVideoFrames, VideoDecoderUnavailableError, type VideoFrameExtractor } from "./video.ts";
 
 export type RunMeta = {
   listingId: string;
@@ -35,6 +36,7 @@ export type PipelineDeps = {
   logger?: Logger;
   ledger?: DailyLedger;
   cache?: ResultCache<ValuationResult>;
+  extractVideoFrames?: VideoFrameExtractor;
   /** Called once per valuation with cost and call records, so the API can persist spend. */
   onRunComplete?: (meta: RunMeta) => void;
 };
@@ -152,22 +154,40 @@ export class ClaudeValuationProvider implements ValuationProvider {
       };
     }
     const sel = selectMedia(s.media, cfg.media);
-    if (sel.videosWithoutFrames.length) {
-      return {
-        result: needsInfo(
-          ["Please upload the video again from the app so it can send still frames from it, or add a few photos instead."],
-          "The video arrived without extracted frames, so it could not be checked.",
-        ),
-        cacheHit: false,
-      };
+    const extracted: PreparedImage[] = [];
+    const decodedVideos = new Set<string>();
+    let usedClientFrames = false;
+    for (const video of s.media.filter((asset) => asset.kind === "video")) {
+      try {
+        const remaining = cfg.media.maxFrames - extracted.length;
+        if (remaining <= 0) break;
+        const frames = await (this.deps.extractVideoFrames ?? extractVideoFrames)(video, { ...cfg.media, maxFrames: remaining }, ctx.signal);
+        if (!frames.length) throw new MediaError(video.id, "unreadable");
+        extracted.push(...frames);
+        decodedVideos.add(video.id);
+      } catch (error) {
+        if (error instanceof VideoDecoderUnavailableError && sel.frames.some((frame) => frame.sourceVideoId === video.id)) {
+          usedClientFrames = true;
+          continue;
+        }
+        if (!(error instanceof MediaError) && !(error instanceof VideoDecoderUnavailableError)) throw error;
+        return {
+          result: needsInfo(
+            [`We couldn't read this video. Upload a new MP4, MOV or WebM up to ${cfg.media.maxVideoSeconds} seconds long. Include linked still frames if your app supports them.`],
+            "The video could not be decoded for checking.",
+          ),
+          cacheHit: false,
+        };
+      }
     }
-    if (!sel.photos.length && !sel.frames.length) {
+    const clientFrames = sel.frames.filter((frame) => !decodedVideos.has(frame.sourceVideoId ?? "")).slice(0, cfg.media.maxFrames - extracted.length);
+    if (!sel.photos.length && !clientFrames.length && !extracted.length) {
       return { result: needsInfo(["Please add at least one clear photo of the item."], "There are no photos to check."), cacheHit: false };
     }
 
-    const images: PreparedImage[] = [];
+    const images: PreparedImage[] = [...extracted];
     let unreadable = 0;
-    for (const settled of await Promise.allSettled([...sel.photos, ...sel.frames].map((a) => prepareImage(a, cfg.media, ctx.signal)))) {
+    for (const settled of await Promise.allSettled([...sel.photos, ...clientFrames].map((a) => prepareImage(a, cfg.media, ctx.signal)))) {
       if (settled.status === "fulfilled") images.push(settled.value);
       else if (settled.reason instanceof MediaError) unreadable++;
       else throw settled.reason;
@@ -188,6 +208,7 @@ export class ClaudeValuationProvider implements ValuationProvider {
         models: cfg.models,
         effort: cfg.effort,
         polish: cfg.polish,
+        usedClientFrames,
         market,
         // the whole submission (including ownerId) is in the key, so a cached result never crosses tenants
         s: { ...s, media: s.media.map((m) => ({ ...m, uri: undefined })) },
@@ -198,6 +219,7 @@ export class ClaudeValuationProvider implements ValuationProvider {
     if (cached) return { result: cached, cacheHit: true };
 
     const result = await this.analyse(ctx, unique, market, base, needsInfo);
+    if (usedClientFrames) result.reasoning += " Video checking used still frames supplied by the app because the server video decoder was unavailable.";
     if (!ctx.transientSkip) this.cache.set(cacheKey, result);
     return { result, cacheHit: false };
   }
@@ -238,6 +260,10 @@ export class ClaudeValuationProvider implements ValuationProvider {
     }
     const v = vision.output;
     const kindOf = new Map(images.map((i) => [i.id, i.kind]));
+    const originalMediaIds = new Map(images.map((image) => [
+      image.id,
+      image.sourceVideoId && image.id.startsWith(`${image.sourceVideoId}:frame:`) ? image.sourceVideoId : image.id,
+    ]));
 
     if (v.safety.verdict === "prohibited" || v.safety.verdict === "unsafe" || v.safety.verdict === "non_physical") {
       const reason = rejectionText(v.safety.kind, v.safety.verdict);
@@ -248,7 +274,7 @@ export class ClaudeValuationProvider implements ValuationProvider {
       description: d.description,
       source: d.mediaId && kindOf.get(d.mediaId) === "video_frame" ? "video" : "photo",
       severity: d.severity,
-      ...(d.mediaId ? { mediaId: d.mediaId } : {}),
+      ...(d.mediaId ? { mediaId: originalMediaIds.get(d.mediaId) ?? d.mediaId } : {}),
     }));
     const defects = mergeDefects(visible, declaredDefects(s));
     const mismatches = v.contradictions.map((c) => `You wrote "${c.sellerClaim}", but ${c.observed}${c.mediaId ? ` (image ${c.mediaId})` : ""}.`);

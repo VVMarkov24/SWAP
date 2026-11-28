@@ -10,6 +10,7 @@ export { AnthropicLlmClient, VerifierUnavailableError, type LlmCall, type LlmCli
 export { MockValuationProvider } from "./mock.ts";
 export { ClaudeValuationProvider, type RunMeta } from "./pipeline.ts";
 export { UnknownModelPriceError } from "./pricing.ts";
+export { extractVideoFrames, VideoDecoderUnavailableError, type VideoFrameExtractor } from "./video.ts";
 
 export type VerifierProvider = ValuationProvider & { readonly kind: "claude" | "mock" };
 

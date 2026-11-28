@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { ListingSubmission } from "@swap/contracts";
-import { createValuationProvider, type RunMeta } from "../src/index.ts";
+import { createValuationProvider, VideoDecoderUnavailableError, type RunMeta } from "../src/index.ts";
 import { ClaudeValuationProvider } from "../src/pipeline.ts";
 import { loadConfig } from "../src/config.ts";
 import { silentLogger } from "../src/log.ts";
@@ -16,7 +16,7 @@ const GOLDEN_POLISH = "Sony WH-1000XM5 headphones, bought in September 2025. Com
 
 function provider(llm: ReplayLlm, env: Record<string, string> = {}, metas: RunMeta[] = []) {
   const config = loadConfig({ VERIFIER_MEDIA_ROOT: mediaRoot, ...env });
-  return new ClaudeValuationProvider({ config, llm, now: () => NOW, logger: silentLogger, onRunComplete: (m) => metas.push(m) });
+  return new ClaudeValuationProvider({ config, llm, extractVideoFrames: async () => { throw new VideoDecoderUnavailableError(); }, now: () => NOW, logger: silentLogger, onRunComplete: (m) => metas.push(m) });
 }
 const run = (llm: ReplayLlm, s: ListingSubmission, env?: Record<string, string>, metas?: RunMeta[]) => provider(llm, env, metas).valuate(s);
 const mid = (r: { estimatedValue?: { low: number; high: number } }) => (r.estimatedValue!.low + r.estimatedValue!.high) / 2;

@@ -19,7 +19,7 @@ const result = await verifier.valuate(submission, { signal }); // verifier.kind 
 flowchart TD
   S[ListingSubmission] --> P{Deterministic pre-checks}
   P -->|hard-blocked text| R[rejected]
-  P -->|no media / video without frames / unreadable| N[needs_more_info]
+  P -->|no media / unreadable video or photos| N[needs_more_info]
   P --> M[Select <=8 photos + <=6 frames, downscale to 1280px JPEG, dedupe] --> C{Cache hit?}
   C -->|yes| OUT[ValuationResult]
   C --> A["(a) Vision: Opus 5.5, structured output, Zod, 1 repair"]
@@ -58,7 +58,7 @@ The basic `web_search_20250305` / `web_fetch_20250910` tools are used on purpose
 
 ## Video
 
-No ffmpeg is used. The iOS client should extract keyframes (AVFoundation `AVAssetImageGenerator`, e.g. 6 evenly spaced times, `maximumSize` 1280x1280, JPEG) and send them as `video_frame` assets with `sourceVideoId` and `atSeconds`. A `video` with no frames returns `needs_more_info`.
+Install FFmpeg on the server or set `VERIFIER_FFMPEG_PATH` to its executable. The verifier samples MP4, MOV and WebM files within the configured media root. It extracts up to four frames per video and six across the listing, with a 180-second video limit by default. When FFmpeg is unavailable, linked `video_frame` uploads can supply evidence. The valuation states when it relied on those client-provided frames.
 
 ## Limitations / TODO
 
@@ -66,4 +66,4 @@ No ffmpeg is used. The iOS client should extract keyframes (AVFoundation `AVAsse
 - Ledger and cache are in-memory; multi-instance needs shared storage.
 - No FX feed: only EUR and BGN (fixed 1.95583) convert; other currencies are dropped.
 - Templates (reasoning, questions) are English only; model-written questions follow the seller's locale.
-- Skipped for time: ffmpeg extractor, Swift keyframe helper file, refusal fallbacks (`fallbacks` param; refusals fail closed to manual review instead), streaming, persisted cost records, fuller eval set (unknown-brand photos, extreme-age listing end to end, pause_turn continuation, BGN offers, tool error blocks).
+- Pending: Swift keyframe helper, refusal fallbacks (`fallbacks` param; refusals fail closed to manual review instead), streaming, persisted cost records, fuller eval set (unknown-brand photos, extreme-age listing end to end, pause_turn continuation, BGN offers, tool error blocks).
