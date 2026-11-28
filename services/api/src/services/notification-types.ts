@@ -3,6 +3,7 @@ export const NOTIFICATION_TYPES = [
   "needs_more_info",
   "listing_rejected",
   "valuation_failed",
+  "valuation_report_reviewed",
   "offer_new",
   "offer_accepted_by_other", // another participant accepted an offer you are in
   "offer_confirmed",

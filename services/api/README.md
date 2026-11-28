@@ -26,6 +26,12 @@ The API defaults to `http://127.0.0.1:8787` with SQLite and local uploads. The d
 
 The verifier combines media and the seller's details, searches for recent product prices, estimates a used-value range, and can suggest revised listing text. An owner notification appears in `GET /me/notifications`. The listing is visible and eligible for matching only after the owner approves the estimate. Sources and valuation reasoning are visible to the owner.
 
+### Estimate reports and admin review
+
+An authenticated trader can report an inaccurate visible estimate with `POST /listings/:id/valuation-reports` and `{ "reason": "...", "suggestedAmount": 120 }` (`suggestedAmount` is optional and uses the listing's currency). The report is private and idempotent per reporter and approved valuation. The API coalesces reports for the same listing version into one cache-bypassing verifier run on the original listing evidence; report prose is never sent to the verifier. Admin review produces `plausible`, `not_supported`, or `inconclusive` and never edits the listing or estimate. Evidence-backed outcomes require `VALUATION_PROVIDER=verifier`; mock mode is offline and will yield an inconclusive review.
+
+Configure `SWAP_ADMIN_TRADER_IDS` as comma-separated trader IDs (see `.env.example`). Admins can read `GET /admin/valuation-reports`; each assessed report generates a `valuation_report_reviewed` notification. The environment setting is read at API startup. Report submissions are limited by `RATE_LIMIT_VALUATION_REPORTS_PER_MIN` per trader.
+
 ## Endpoints (all but the first two need `Authorization: Bearer <token>`)
 
 `GET /health`, `POST /auth/device` (anonymous token, shown once) | `GET/PATCH /me`, `GET /me/notifications?after=&limit=&unread=`,

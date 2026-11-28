@@ -3,6 +3,7 @@ import { runGlobal } from "../services/matching";
 import { dispatchPush } from "../services/notifications";
 import { expireDueOffers } from "../services/offers";
 import { processDueJobs } from "./valuation";
+import { processDueEstimateReviews } from "../services/valuation-reports";
 
 /**
  * In-process background work: valuation jobs (short poll), and the periodic matching pass with offer
@@ -27,6 +28,9 @@ export function startScheduler(ctx: AppContext): { stop(): void } {
   every(ctx.config.valuation.pollMs, "valuation jobs", async () => {
     await processDueJobs(ctx);
     await dispatchPush(ctx);
+  });
+  every(ctx.config.valuation.pollMs, "estimate review jobs", async () => {
+    await processDueEstimateReviews(ctx);
   });
   if (ctx.config.matchIntervalMs > 0) {
     every(ctx.config.matchIntervalMs, "matching pass", async () => {

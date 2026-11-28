@@ -75,6 +75,38 @@ export interface ValuationJobsTable {
   updated_at: string;
 }
 
+export interface ValuationReportsTable {
+  id: string;
+  listing_id: string;
+  listing_version: number;
+  valuation_id: string;
+  reporter_id: string;
+  reason: string;
+  suggested_amount: number | null;
+  suggested_currency: string | null;
+  status: "queued" | "assessed" | "inconclusive";
+  outcome: "plausible" | "not_supported" | "inconclusive" | null;
+  rationale: string | null;
+  created_at: string;
+  assessed_at: string | null;
+}
+
+export interface EstimateReviewJobsTable {
+  id: string;
+  listing_id: string;
+  listing_version: number;
+  valuation_id: string;
+  status: JobStatus;
+  attempts: number;
+  run_after: string;
+  last_error: string | null;
+  fresh_result_json: string | null;
+  review_outcome: "plausible" | "not_supported" | "inconclusive" | null;
+  review_rationale: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ListingWantsTable {
   listing_id: string;
   liked_listing_id: string;
@@ -133,6 +165,8 @@ export interface Database {
   media: MediaTable;
   valuations: ValuationsTable;
   valuation_jobs: ValuationJobsTable;
+  valuation_reports: ValuationReportsTable;
+  estimate_review_jobs: EstimateReviewJobsTable;
   listing_wants: ListingWantsTable;
   offers: OffersTable;
   offer_participants: OfferParticipantsTable;
