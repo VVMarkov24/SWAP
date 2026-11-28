@@ -45,7 +45,7 @@ final class SwapFlowTests: XCTestCase {
 
     func enter(_ text: String, in field: XCUIElement) {
         field.tap()
-        if let existing = field.value as? String, !existing.isEmpty {
+        if let existing = field.value as? String, !existing.isEmpty, existing != "What would you like?" {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
         }
         field.typeText(text)
@@ -77,7 +77,8 @@ final class SwapFlowTests: XCTestCase {
         let field = wait(app.descendants(matching: .any).matching(identifier: "wantsRequest").firstMatch)
         enter(search, in: field)
         app.buttons["Suggest"].tap()
-        wait(app.buttons["View \(titlePrefix)"], 20).tap()
+        let viewItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "View \(titlePrefix)")).firstMatch
+        wait(viewItem, 20).tap()
         wait(app.buttons["I'd take this"]).tap()
         wait(app.buttons["Close"]).tap()
         pause(0.5)
@@ -124,7 +125,7 @@ final class SwapFlowTests: XCTestCase {
         wait(app.buttons["Choose items"]).tap()
         XCTAssertTrue(app.navigationBars["Wants"].waitForExistence(timeout: 10))
 
-        pick("skate", titlePrefix: "Street skateboard", shots: false)
+        pick("skateboard", titlePrefix: "Street skateboard", shots: false)
         app.tabBars.buttons["Home"].tap()
         wait(app.buttons["Find my swap"]).tap()
         wait(app.buttons["Accept swap"], 20)
@@ -133,7 +134,7 @@ final class SwapFlowTests: XCTestCase {
     func testHappyPath() {
         onboard(shots: true)
         offerTechItem(shots: true)
-        pick("skate", titlePrefix: "Street skateboard", shots: true)
+        pick("skateboard", titlePrefix: "Street skateboard", shots: true)
 
         // Wants: natural language → suggestions (not added, keeps the loop deterministic)
         app.tabBars.buttons["Wants"].tap()
@@ -223,7 +224,7 @@ final class SwapFlowTests: XCTestCase {
     func testUserDeclines() {
         onboard(shots: false)
         offerTechItem(shots: false)
-        pick("skate", titlePrefix: "Street skateboard", shots: false)
+        pick("skateboard", titlePrefix: "Street skateboard", shots: false)
         findSwap()
         wait(app.buttons["Decline"], 10).tap()
         wait(app.buttons["Decline swap"]).tap()
