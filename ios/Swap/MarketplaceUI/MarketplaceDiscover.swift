@@ -25,6 +25,7 @@ struct MarketplaceWantsScreen: View {
     @Environment(MarketplaceStore.self) private var store
     @Environment(MarketplaceNavigation.self) private var navigation
     @Environment(SwapIntelligence.self) private var ai
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var request = ""
     @State private var rank: [String] = []
     @State private var loadedListingID: String?
@@ -97,7 +98,7 @@ struct MarketplaceWantsScreen: View {
     }
 
     private var searchCard: some View {
-        MarketCard {
+        VStack(alignment: .leading, spacing: 18) {
             if let offered {
                 Picker("Picking for", selection: Binding(
                     get: { offered.id }, set: { navigation.wantsListingID = $0 }
@@ -124,9 +125,13 @@ struct MarketplaceWantsScreen: View {
                         request = example
                         startSearch()
                     } label: {
-                        Label(example, systemImage: "magnifyingglass")
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        HStack(spacing: 12) {
+                            Image(systemName: "arrow.turn.down.right").font(.footnote.weight(.semibold))
+                            Text(example).multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.right").font(.caption.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.emerald)
@@ -148,19 +153,24 @@ struct MarketplaceWantsScreen: View {
         } else if let suggestions {
             let byID = Dictionary(candidates.map { ($0.id, $0.listing) }, uniquingKeysWith: { first, _ in first })
             let available = suggestions.filter { byID[$0.itemID] != nil }
-            MarketCard {
-                MarketHeading(title: available.isEmpty ? "No matches yet" : "Items for you")
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Capsule().fill(Color.swapGreen).frame(width: 24, height: 4)
+                    MarketHeading(title: available.isEmpty ? "No matches yet" : "Items for you")
+                }
                 Text(available.isEmpty ? "Try a different description or an example search." : "Open an item to check its details. Add only what you’d accept, then save your wants.")
                     .foregroundStyle(Color.stone)
             }
-            ForEach(available) { suggestion in
+            ForEach(Array(available.enumerated()), id: \.element.id) { index, suggestion in
                 if let listing = byID[suggestion.itemID] {
-                    MarketCard {
+                    MarketPaper {
                         Button { details = listing } label: { MarketplaceWantsRow(listing: listing) }
                             .buttonStyle(.plain)
                         Text(suggestion.reason).font(.footnote).foregroundStyle(Color.stone)
                         addButton(for: listing)
                     }
+                    .marketArrival(order: index)
+                    .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity, removal: .offset(x: -12).combined(with: .opacity)))
                 }
             }
             if store.hasMoreDiscover {
@@ -175,8 +185,18 @@ struct MarketplaceWantsScreen: View {
     }
 
     @ViewBuilder private var mysteryCard: some View {
-        MarketCard {
-            MarketHeading(title: "Mystery gift")
+        MarketPaper {
+            HStack(alignment: .center, spacing: 14) {
+                Image(systemName: "gift")
+                    .font(.system(size: 27, weight: .medium))
+                    .foregroundStyle(Color.emerald)
+                    .frame(width: 58, height: 58)
+                    .background(Color.bone, in: .rect(cornerRadius: 18))
+                    .rotationEffect(.degrees(-7))
+                    .accessibilityHidden(true)
+                MarketHeading(title: "Mystery gift")
+                Spacer(minLength: 0)
+            }
             if let offered, offered.status == "published", let value = offered.estimatedValue {
                 Text("Reveal a surprise from another trader near your item’s estimated value of \(value.formatted). You’ll see the item before choosing it.")
                     .foregroundStyle(Color.stone)
@@ -210,6 +230,7 @@ struct MarketplaceWantsScreen: View {
             }
             ForEach(Array(rank.enumerated()), id: \.element) { index, id in
                 rankedItem(id: id, index: index)
+                    .transition(reduceMotion ? .opacity : .offset(x: 14).combined(with: .opacity))
             }
             if edited {
                 Button("Save wants") {
@@ -248,8 +269,10 @@ struct MarketplaceWantsScreen: View {
                     if index > 0 { Button("Move up", systemImage: "arrow.up") { move(from: index, to: index - 1) } }
                     if index + 1 < rank.count { Button("Move down", systemImage: "arrow.down") { move(from: index, to: index + 1) } }
                     Button("Remove", systemImage: "trash", role: .destructive) {
-                        rank.removeAll { $0 == id }
-                        edited = true
+                        withMotion(Motion.snappy) {
+                            rank.removeAll { $0 == id }
+                            edited = true
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
@@ -280,9 +303,11 @@ struct MarketplaceWantsScreen: View {
     private func addPick(_ listing: MarketplaceListing) {
         guard offered != nil, listing.status == "published", listing.owner.id != store.trader?.id,
               !rank.contains(listing.id), rank.count < maxPicks else { return }
-        savedDetails[listing.id] = listing
-        rank.append(listing.id)
-        edited = true
+        withMotion(Motion.snappy) {
+            savedDetails[listing.id] = listing
+            rank.append(listing.id)
+            edited = true
+        }
     }
 
     @State private var shouldLoadMore = false
@@ -303,8 +328,10 @@ struct MarketplaceWantsScreen: View {
             guard !Task.isCancelled, searchID == ticket else { return }
             let result = await ai.suggestions(for: text, matching: candidates)
             guard !Task.isCancelled, searchID == ticket, offered?.id == offerID, nonempty(request) == text else { return }
-            suggestions = result
-            searchID = nil
+            withMotion(Motion.snappy) {
+                suggestions = result
+                searchID = nil
+            }
         } catch {
             guard !Task.isCancelled, searchID == ticket else { return }
             searchError = error.localizedDescription
@@ -359,8 +386,10 @@ struct MarketplaceWantsScreen: View {
     }
 
     private func move(from: Int, to: Int) {
-        rank.swapAt(from, to)
-        edited = true
+        withMotion(Motion.snappy) {
+            rank.swapAt(from, to)
+            edited = true
+        }
     }
 }
 
@@ -412,6 +441,7 @@ private struct MarketplaceWantsDetail: View {
                 MarketCard {
                     if isMystery { Text(listing.title).font(.rounded(22, .heavy, relativeTo: .title2)) }
                     MarketplaceThumbnail(path: listing.marketPhoto, category: listing.category, size: 88)
+                        .modifier(MysteryItemEntrance(enabled: isMystery))
                     Text("From \(listing.owner.displayName)").font(.headline)
                     if listing.owner.isTest { Text("Test participant").font(.caption).foregroundStyle(Color.stone) }
                     MarketplaceEstimateLine(listing: listing)
@@ -445,6 +475,27 @@ private struct MarketplaceWantsDetail: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } } }
         }
         .sheet(isPresented: $report) { MarketplaceEstimateReport(listing: listing) }
+    }
+}
+
+
+/// The revealed object settles onto the sheet like a handover, with no artificial loading delay.
+private struct MysteryItemEntrance: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settled = false
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .rotationEffect(.degrees(enabled && !settled && !reduceMotion ? -9 : 0))
+            .offset(y: enabled && !settled && !reduceMotion ? 16 : 0)
+            .scaleEffect(enabled && !settled && !reduceMotion ? 0.92 : 1)
+            .task {
+                guard enabled, !settled else { return }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.76)) {
+                    settled = true
+                }
+            }
     }
 }
 
