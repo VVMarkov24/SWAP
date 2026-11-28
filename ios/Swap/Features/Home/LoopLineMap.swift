@@ -133,30 +133,41 @@ struct LoopLineMap: View {
     private let inset = EdgeInsets(top: 22, leading: 34, bottom: 26, trailing: 30)
 
     var body: some View {
-        GeometryReader { geo in
-            let rect = LoopTrack.inner(geo.size, inset)
-            let fractions = TrackLayout.fractions(track, count: stations.count, rect: rect)
-            ZStack(alignment: .topLeading) {
-                track.trim(from: 0, to: drawn)
-                    .stroke(Color.swapGreen, style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
-                    .padding(inset)
+        VStack(spacing: stations.count > 3 ? 14 : 0) {
+            GeometryReader { geo in
+                let rect = LoopTrack.inner(geo.size, inset)
+                let fractions = TrackLayout.fractions(track, count: stations.count, rect: rect)
+                ZStack(alignment: .topLeading) {
+                    track.trim(from: 0, to: drawn)
+                        .stroke(Color.swapGreen, style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
+                        .padding(inset)
 
-                stickers(rect: rect, fractions: fractions)
+                    stickers(rect: rect, fractions: fractions)
 
-                ForEach(Array(stations.enumerated()), id: \.element.id) { index, station in
-                    let f = fractions[index]
-                    let side = TrackLayout.side(index, count: stations.count)
-                    StationView(station: station, side: side, compact: stations.count > 3)
+                    ForEach(Array(stations.enumerated()), id: \.element.id) { index, station in
+                        let f = fractions[index]
+                        Group {
+                            if stations.count > 3 {
+                                stationMarker(station)
+                            } else {
+                                StationView(station: station, side: TrackLayout.side(index, count: stations.count))
+                            }
+                        }
                         .scaleEffect(appeared ? 1 : 0.01, anchor: .center)
                         .opacity(appeared ? 1 : 0)
                         .animation(reduceMotion ? Motion.reduced
                                    : .spring(response: 0.34, dampingFraction: 0.52).delay(Double(f) * drawSeconds),
                                    value: appeared)
                         .position(track.point(at: f, in: rect))
+                    }
                 }
             }
+            .frame(height: stations.count > 3 ? 142 : 194)
+
+            if stations.count > 3 {
+                participantList
+            }
         }
-        .frame(height: 194)
         .onAppear {
             guard drawn == 0 else { return }
             if reduceMotion {
@@ -166,8 +177,8 @@ struct LoopLineMap: View {
                 appeared = true
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilitySummary)
+        .accessibilityElement(children: stations.count > 3 ? .contain : .ignore)
+        .accessibilityLabel(stations.count > 3 ? "Trade order for loop of \(stations.count) people" : accessibilitySummary)
     }
 
     private var drawSeconds: Double {
@@ -225,6 +236,82 @@ struct LoopLineMap: View {
             "\(s.name) gives \(s.gives?.title ?? "an item")\(s.isTest ? ", test participant" : "")"
         }
         return "Loop of \(stations.count) people. " + chain.joined(separator: ". ")
+    }
+
+    private var participantList: some View {
+        VStack(spacing: 0) {
+            Text("In trade order")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.stone)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 4)
+
+            ForEach(Array(stations.enumerated()), id: \.element.id) { index, station in
+                HStack(alignment: .top, spacing: 12) {
+                    Text("\(index + 1)")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(station.isMe ? Color.onAccentInk : Color.ink)
+                        .frame(minWidth: 28, minHeight: 28)
+                        .fixedSize()
+                        .background(station.isMe ? Color.emerald : Color.boneDeep, in: Circle())
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(station.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.ink)
+                        if station.isTest {
+                            Text("Test participant")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Color.stone)
+                        }
+                        Text(giveDescription(for: station, at: index))
+                            .font(.footnote)
+                            .foregroundStyle(Color.stone)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(decisionDescription(for: station))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(station.decision == .accepted ? Color.emerald : Color.stone)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
+                .accessibilityElement(children: .combine)
+
+                if index < stations.count - 1 {
+                    Rectangle()
+                        .fill(Color.ink.opacity(0.08))
+                        .frame(height: 1)
+                        .padding(.leading, 40)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private func stationMarker(_ station: LoopStation) -> some View {
+        Circle()
+            .fill(station.isMe ? Color.ink : (station.decision == .accepted ? Color.swapGreen : Color.card))
+            .overlay(Circle().strokeBorder(Color.ink, lineWidth: station.isMe ? 0 : 4.5))
+            .overlay {
+                if station.isMe { Circle().fill(Color.swapGreen).frame(width: 10, height: 10) }
+            }
+            .frame(width: station.isMe ? 30 : 24, height: station.isMe ? 30 : 24)
+            .accessibilityHidden(true)
+    }
+
+    private func giveDescription(for station: LoopStation, at index: Int) -> String {
+        let next = stations[(index + 1) % stations.count].name
+        let item = station.gives?.title ?? "an item"
+        return "Gives \(item) to \(next)"
+    }
+
+    private func decisionDescription(for station: LoopStation) -> String {
+        switch station.decision {
+        case .accepted: "Accepted"
+        case .declined: "Declined"
+        case .pending, nil: "Waiting for response"
+        }
     }
 }
 
