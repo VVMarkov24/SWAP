@@ -9,6 +9,7 @@ struct OfferEditor: View {
     @Environment(SwapIntelligence.self) private var ai
     @Environment(\.dismiss) private var dismiss
 
+    @FocusState private var titleFocused: Bool
     @State private var form = OfferForm()
     @State private var drafting = false
     @State private var draft: ListingDraft?
@@ -157,6 +158,9 @@ struct OfferEditor: View {
             Field(label: "Title", suggested: form.suggested.contains(.title)) {
                 TextField("Add a title", text: $form.title)
                     .font(.body.weight(.medium))
+                    .focused($titleFocused)
+                    .submitLabel(.done)
+                    .onSubmit { titleFocused = false }
                     .onChange(of: form.title) { _, new in if new != draft?.title { form.touched(.title) } }
             }
 
@@ -170,6 +174,7 @@ struct OfferEditor: View {
                                     form.categoryChosen = true
                                     form.touched(.category)
                                 }
+                                .accessibilityIdentifier("offer-category-\(c.rawValue)")
                             }
                         }
                         .padding(.vertical, 2)

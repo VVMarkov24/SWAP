@@ -93,10 +93,12 @@ final class SwapFlowTests: XCTestCase {
         wait(app.buttons["Enter details without a photo"]).tap()
         let title = wait(app.textFields["Add a title"])
         title.tap()
-        title.typeText("Logitech MX Anywhere 3 mouse")
-        app.buttons["Tech"].firstMatch.tap()
-        let defects = app.textFields["Scratches, missing parts… or “None”"]
-        if defects.exists { defects.tap(); defects.typeText("Light wear on the scroll wheel") }
+        title.typeText("Logitech MX Anywhere 3 mouse\n")
+        let tech = wait(app.buttons["offer-category-tech"])
+        for _ in 0..<3 where !tech.isHittable { app.swipeUp() }
+        XCTAssertTrue(tech.isHittable, app.debugDescription)
+        tech.tap()
+        XCTAssertTrue(tech.isSelected, app.debugDescription)
         if shots { pause(0.5); shot("09-offer-editor") }
         app.buttons["Review"].tap()
         wait(button(startingWith: "These facts are accurate")).tap()
