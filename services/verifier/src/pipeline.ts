@@ -328,6 +328,7 @@ export class ClaudeValuationProvider implements ValuationProvider {
     try {
       prices = await runPricePass(llm, budget, cfg, { productName: identity.productName, brand: identity.brand, model: identity.model, market, currency }, signal, this.now);
       ctx.rejectedOffers = prices.rejected;
+      if (prices.failure === "incomplete" || prices.failure === "tool_error") ctx.transientSkip = true;
       if (!prices.offers.length) priceNote = "No reliable current price for this exact product was found online.";
     } catch (err) {
       if (signal.aborted) throw err;

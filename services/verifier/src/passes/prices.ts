@@ -12,7 +12,7 @@ export type PriceResult = {
   rejected: RejectedOffer[];
   launchPrice?: number;
   /** Why no price was produced, for the reasoning text. */
-  failure?: "refusal" | "unparseable" | "no_offers";
+  failure?: "refusal" | "unparseable" | "no_offers" | "incomplete" | "tool_error";
 };
 
 const TIMEZONE: Record<string, string> = { BG: "Europe/Sofia", GR: "Europe/Athens", RO: "Europe/Bucharest", DE: "Europe/Berlin", GB: "Europe/London" };
@@ -85,14 +85,30 @@ export async function runPricePass(
   const last = responses[responses.length - 1]!;
   if (last.stop_reason === "refusal") return { offers: [], rejected: [], failure: "refusal" };
 
+  // A paused server-side turn is incomplete until it ends naturally. Never publish or repair
+  // partial JSON from an exhausted continuation budget, token limit, or other stop reason.
+  if (last.stop_reason !== "end_turn") return { offers: [], rejected: [], failure: "incomplete" };
+
   const finalText = textOf(last);
   let report = parsePriceReport(finalText);
   if (!report) report = await repairPriceReport(llm, budget, cfg, finalText, signal);
-  if (!report) return { offers: [], rejected: [], failure: "unparseable" };
+  if (!report) return { offers: [], rejected: [], failure: hasToolErrors(responses) ? "tool_error" : "unparseable" };
 
   const evidence = collectEvidence(responses);
   const v = verifyOffers(report, evidence, { model: target.model, targetCurrency: target.currency, fallbackRetrievedAt: now().toISOString() });
-  return { offers: v.accepted, rejected: v.rejected, launchPrice: v.launchPrice, failure: v.accepted.length ? undefined : "no_offers" };
+  return {
+    offers: v.accepted,
+    rejected: v.rejected,
+    launchPrice: v.launchPrice,
+    failure: v.accepted.length ? undefined : hasToolErrors(responses) ? "tool_error" : "no_offers",
+  };
+}
+
+function hasToolErrors(messages: Anthropic.Message[]): boolean {
+  return messages.some((message) => message.content.some((block) =>
+    block.type === "web_search_tool_result" && !Array.isArray(block.content)
+    || block.type === "web_fetch_tool_result" && block.content.type === "web_fetch_tool_result_error",
+  ));
 }
 
 export function parsePriceReport(text: string): PriceReport | undefined {
