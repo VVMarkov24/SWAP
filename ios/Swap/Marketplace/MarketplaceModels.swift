@@ -189,6 +189,69 @@ struct MarketplaceHandover: Codable, Sendable {
     let codeLocked: Bool
 }
 
+struct MarketplacePickupOffice: Codable, Sendable {
+    let carrier: String
+    let officeId: String
+    let officeName: String
+}
+
+struct MarketplaceDeliveryConsent: Encodable, Sendable {
+    let termsVersion: String
+    let pickupOffice: MarketplacePickupOffice
+    let contactName: String
+    let phone: String
+}
+
+struct MarketplaceDeliveryTerms: Codable, Sendable {
+    let version: String
+    let hubName: String
+    let hubAddress: String
+    let contact: String
+    let fees: String
+    let returnProcedure: String
+    let intakeDeadlineHours: Int
+    let pickupOffices: [MarketplacePickupOffice]
+    let custodian: String
+    let operatingHours: String
+    let feeCap: MarketplaceDeliveryFeeCap
+}
+
+struct MarketplaceDeliveryFeeCap: Codable, Sendable {
+    let amount: Double
+    let currency: String
+}
+
+struct MarketplaceDeliveryParcel: Codable, Sendable {
+    let status: String
+    let carrier: String?
+    let trackingNumber: String?
+    let instructions: String?
+    let updatedAt: String?
+}
+
+struct MarketplaceDeliveryYou: Codable, Sendable {
+    let receiptAcknowledged: Bool?
+    let canAcknowledge: Bool?
+    let consented: Bool
+    let pickupOffice: MarketplacePickupOffice?
+    let giveParcel: MarketplaceDeliveryParcel?
+    let receiveParcel: MarketplaceDeliveryParcel?
+}
+
+struct MarketplaceDelivery: Codable, Sendable {
+    let mode: String
+    let available: Bool
+    let reason: String?
+    let terms: MarketplaceDeliveryTerms?
+    let phase: String?
+    let version: Int?
+    let consentedCount: Int
+    let you: MarketplaceDeliveryYou?
+    let issueReason: String?
+    let intakeDeadlineAt: String?
+    let canCancel: Bool
+}
+
 struct MarketplaceFairness: Codable, Sendable {
     let maxValueGap: Double?
     let unestimatedLegs: Int
@@ -212,6 +275,7 @@ struct MarketplaceOffer: Codable, Identifiable, Sendable {
     let you: MarketplaceOfferYou
     let participants: [MarketplaceOfferParticipant]
     let handover: MarketplaceHandover?
+    let delivery: MarketplaceDelivery?
 }
 
 struct MarketplaceNotificationPayload: Codable, Sendable {

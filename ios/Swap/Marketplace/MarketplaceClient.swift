@@ -125,6 +125,17 @@ final class MarketplaceClient {
     func setHandover(offerID: String, input: MarketplaceHandoverInput) async throws -> MarketplaceOffer {
         try await send("PUT", "/offers/\(offerID)/handover", body: input)
     }
+    func consentToDelivery(offerID: String, input: MarketplaceDeliveryConsent) async throws -> MarketplaceOffer {
+        try await send("PUT", "/offers/\(offerID)/delivery/consent", body: input)
+    }
+    func acknowledgeDelivery(offerID: String) async throws -> MarketplaceOffer {
+        struct Input: Encodable {}
+        return try await send("POST", "/offers/\(offerID)/delivery/acknowledge", body: Input())
+    }
+    func reportDeliveryProblem(offerID: String, message: String) async throws -> MarketplaceOffer {
+        struct Input: Encodable { let message: String }
+        return try await send("POST", "/offers/\(offerID)/delivery/problem", body: Input(message: message))
+    }
     func confirmReceived(offerID: String, code: String) async throws -> MarketplaceOffer {
         struct Input: Encodable { let code: String }
         return try await send("POST", "/offers/\(offerID)/handover/receive", body: Input(code: code))
