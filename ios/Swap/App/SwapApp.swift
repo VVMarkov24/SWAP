@@ -49,6 +49,7 @@ struct SwapApp: App {
                     }
             } else {
                 MarketplaceEntry()
+                    .environment(intelligence)
             }
         }
     }

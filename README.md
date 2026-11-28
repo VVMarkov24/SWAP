@@ -79,6 +79,7 @@ make open        # open in Xcode, then Run (⌘R) on an iPhone simulator
 
 ```bash
 make test-core   # 71 engine tests, about a second
+make eval-ai     # on-device intelligence fixtures without model calls
 make build       # build the app for the simulator
 make test-ui     # 6 end-to-end UI flows
 ```
@@ -91,6 +92,8 @@ Want to see the 5-person loop right away? Follow the **[2-minute demo script](do
 ## Marketplace backend
 
 The iOS app’s **Join a marketplace** flow connects to the shared API. In marketplace mode, **My item** handles media, verification, valuation review and owner approval. **Discover**, **Wants**, **Swaps**, and the Loop Line **Home** screen use server state.
+
+In **Wants**, describe what you’d take and tap **Suggest items**. SWAP uses the items already loaded in Discover. Add any suggestions you’d accept, then tap **Save wants** to update your offer’s picks.
 
 ```bash
 pnpm -C services install
@@ -110,7 +113,7 @@ In the simulator, connect to `http://localhost:8787`. Physical devices need an H
 │   │   ├── App/                 # entry point, tabs, 1 s tick
 │   │   ├── DesignSystem/        # Loop Line colors, matte cards, tactile buttons, and item stickers
 │   │   ├── Features/            # offline demo screens and shared Loop Line map and ticket
-│   │   ├── Intelligence/        # on-device AI for the demo
+│   │   ├── Intelligence/        # shared on-device AI and intelligence fixtures
 │   │   ├── Marketplace/         # HTTP client, models, Keychain session and state
 │   │   └── MarketplaceUI/       # shared-marketplace views
 │   ├── SwapUITests/             # end-to-end flows

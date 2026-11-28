@@ -2,6 +2,15 @@ import Foundation
 import FoundationModels
 import SwapCore
 
+nonisolated protocol WantsListing: Sendable {
+    var id: UUID { get }
+    var title: String { get }
+    var details: String { get }
+    var category: ItemCategory { get }
+}
+
+extension Item: WantsListing {}
+
 /// Natural-language wants -> ranked suggestions drawn only from the listings passed in.
 nonisolated enum WantsMatcher {
 
@@ -20,15 +29,15 @@ nonisolated enum WantsMatcher {
 
     // MARK: Basic path
 
-    struct Scored: Sendable {
-        let item: Item
+    struct Scored<Listing: WantsListing>: Sendable {
+        let item: Listing
         let score: Double
         let reason: String
     }
 
     /// Deterministic keyword + concept scoring. Each request word counts once per listing,
     /// so repeating words in a listing does not raise its rank.
-    static func basicScores(for request: String, in items: [Item]) -> [Scored] {
+    static func basicScores<Listing: WantsListing>(for request: String, in items: [Listing]) -> [Scored<Listing>] {
         let words = Set(Lexicon.contentTokens(request))
         guard !words.isEmpty else { return [] }
         // A concept fires on its trigger words or when the request names one of its listing words ("coat").
@@ -38,7 +47,7 @@ nonisolated enum WantsMatcher {
             words.contains($0.rawValue) || words.contains(Lexicon.tokens($0.title).first ?? $0.rawValue)
         })
 
-        let scored = items.compactMap { item -> Scored? in
+        let scored = items.compactMap { item -> Scored<Listing>? in
             let titleWords = evidenceWords(item.title)
             let detailWords = evidenceWords(item.details).subtracting(titleWords)
             var score = 0.0
@@ -88,7 +97,7 @@ nonisolated enum WantsMatcher {
         Lexicon.looksLikeInstructions(text) ? [] : Set(Lexicon.tokens(text))
     }
 
-    private static func basicReason(item: Item, evidence: [String], conceptLabel: String?,
+    private static func basicReason(item: some WantsListing, evidence: [String], conceptLabel: String?,
                                     namedCategory: Bool, compactWord: String?) -> String {
         var reason: String
         if let first = evidence.first {
@@ -104,7 +113,7 @@ nonisolated enum WantsMatcher {
         return reason + "."
     }
 
-    static func basicSuggestions(for request: String, in items: [Item], limit: Int) -> [Suggestion] {
+    static func basicSuggestions(for request: String, in items: [some WantsListing], limit: Int) -> [Suggestion] {
         basicScores(for: request, in: items).prefix(max(0, limit)).map {
             Suggestion(itemID: $0.item.id, reason: $0.reason, score: $0.score, source: .basic)
         }
@@ -123,7 +132,7 @@ nonisolated enum WantsMatcher {
     """
 
     /// Ranked picks constrained to the candidate ids. Throws if the model fails.
-    @concurrent static func modelSuggestions(for request: String, in items: [Item], limit: Int) async throws -> [Suggestion] {
+    @concurrent static func modelSuggestions(for request: String, in items: [some WantsListing], limit: Int) async throws -> [Suggestion] {
         let candidates = candidates(for: request, in: items)
         guard !candidates.isEmpty else { return [] }
         let keys = candidates.indices.map { "L\($0 + 1)" }
@@ -160,14 +169,14 @@ nonisolated enum WantsMatcher {
     }
 
     /// Candidates ordered by basic score, then the rest by title, capped for the context window.
-    static func candidates(for request: String, in items: [Item]) -> [Item] {
+    static func candidates<Listing: WantsListing>(for request: String, in items: [Listing]) -> [Listing] {
         let scored = basicScores(for: request, in: items).map(\.item)
         let scoredIDs = Set(scored.map(\.id))
         let rest = items.filter { !scoredIDs.contains($0.id) }.sorted { $0.title < $1.title }
         return Array((scored + rest).prefix(maxCandidates))
     }
 
-    static func modelLine(key: String, item: Item) -> String {
+    static func modelLine(key: String, item: some WantsListing) -> String {
         func clean(_ text: String, _ max: Int) -> String {
             String(text.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "|", with: "/").prefix(max))
         }
@@ -177,7 +186,7 @@ nonisolated enum WantsMatcher {
     }
 
     /// Model output supplies only order. Reasons come from the basic matcher or the listing category.
-    static func ground(_ keys: [String], byKey: [String: Item], request: String, limit: Int) -> [Suggestion] {
+    static func ground(_ keys: [String], byKey: [String: some WantsListing], request: String, limit: Int) -> [Suggestion] {
         guard limit > 0 else { return [] }
         let reasons = Dictionary(basicScores(for: request, in: Array(byKey.values)).map { ($0.item.id, $0.reason) },
                                  uniquingKeysWith: { first, _ in first })

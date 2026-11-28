@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- On-device Wants suggestions for connected marketplaces. Traders choose which suggestions to save for each offer.
+- `make eval-ai` for replaying intelligence fixtures locally.
+
+### Changed
+- Wants suggestions use deterministic explanations grounded in the listing.
+
 ### Planned
 - SWAP Live: browser companion with participant, organiser and presenter views.
 

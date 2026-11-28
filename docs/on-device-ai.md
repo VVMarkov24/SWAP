@@ -11,15 +11,19 @@ SWAP's AI lives in [`ios/Swap/Intelligence`](../ios/Swap/Intelligence). Its rule
 | **Unblockers** | No-match screen | "Add this to open a loop": extra listings that would close a cycle given everyone's current picks. Shortest loops come first. |
 | **Proposal explainer** | Proposal card | One plain sentence such as "You give your Sony headphones to Maria and get Velin's Keychron keyboard. 3 people, nobody pays." |
 
+Connected-marketplace Wants uses the published items already loaded in Discover. Adding a
+suggestion drafts a pick for the selected offer. **Save wants** sends the trader's confirmed
+picks and request to the marketplace server.
+
 ## Guardrails
 
 - **On the device only.** It uses Apple Foundation Models when they're available and Vision for photos. It makes no network calls and has no paid API.
 - **Never writes to the store.** Suggestions become preferences only when the user confirms them.
 - **Grounded.** It only suggests items from the current available listings. Unavailable items and items that match a deal-breaker are filtered out.
-- **Allow-listed reasons.** Model-written reasons are checked against an allow-list. Anything else is replaced by a safe template.
+- **Reasons grounded in listings.** The model ranks listing IDs. SWAP writes each reason from actual listing evidence or shows its category.
 - **Injection-resistant.** Listing text is treated as data, and known prompt-injection patterns are filtered out.
 - **Deadline.** Every call finishes within **8 s**. On timeout, cancellation or a busy model, it falls back to the deterministic basic path.
-- **Kill switch.** A Profile toggle forces the basic path everywhere. The UI labels which path ran ("AI on this device" or "Basic suggestions").
+- **Kill switch.** The offline demo's Profile toggle can force keyword matching. Its Wants screen labels model availability and marks keyword results.
 - **Deterministic explainer.** The proposal sentence is a template, because the model garbled facts in evals and this sentence sits on the accept/decline card.
 - **Private logs.** Nothing user-written is logged publicly.
 

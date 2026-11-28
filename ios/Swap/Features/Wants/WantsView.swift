@@ -274,14 +274,18 @@ struct WantsView: View {
 
     private func suggest() async {
         let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, !thinking else { return }
         requestFocused = false
         store.setRequest(text)
         withMotion(Motion.smooth) { thinking = true; searched = true }
         let picked = Set(store.myWants.acceptable)
-        let result = await ai.suggestions(for: text, in: store.availableItems, dealBreakers: store.myWants.dealBreakers, limit: 5)
+        let candidates = store.availableItems.filter { !picked.contains($0.id) }
+        let result = await ai.suggestions(for: text, in: candidates, dealBreakers: store.myWants.dealBreakers, limit: 5)
+        let currentPicks = Set(store.myWants.acceptable)
+        let currentMatches = result.compactMap { store.item($0.itemID) }.filter { !currentPicks.contains($0.id) }
+        let eligibleIDs = Set(WantsMatcher.eligible(currentMatches, dealBreakers: store.myWants.dealBreakers).map(\.id))
         withMotion(Motion.smooth) {
-            suggestions = result.filter { !picked.contains($0.itemID) }
+            suggestions = result.filter { eligibleIDs.contains($0.itemID) }
             thinking = false
         }
     }

@@ -78,9 +78,16 @@ final class SwapIntelligence {
     /// Ranked suggestions drawn only from `items` (pass `store.availableItems`).
     /// Unavailable items and items matching a deal-breaker are never suggested.
     func suggestions(for request: String, in items: [Item], dealBreakers: [String] = [], limit: Int = 5) async -> [Suggestion] {
+        await suggestions(for: request, matching: WantsMatcher.eligible(items, dealBreakers: dealBreakers), limit: limit)
+    }
+
+    /// Rank a snapshot that the caller has already checked for listing eligibility.
+    func suggestions(for request: String, matching items: [some WantsListing], limit: Int = 5) async -> [Suggestion] {
         let started = ContinuousClock.now
         let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
-        let eligible = WantsMatcher.eligible(items, dealBreakers: dealBreakers)
+        var seen = Set<UUID>()
+        let eligible = items.filter { seen.insert($0.id).inserted }
+        let limit = min(limit, WantsMatcher.maxCandidates)
         guard !request.isEmpty, !eligible.isEmpty, limit > 0 else { return [] }
 
         refreshAvailability()

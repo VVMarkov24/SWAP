@@ -189,15 +189,42 @@ private struct MarketplacePickButton: View {
     }
 }
 
+private struct MarketplaceWantsCandidate: WantsListing {
+    let id: UUID
+    let listing: MarketplaceListing
+
+    init?(_ listing: MarketplaceListing) {
+        guard listing.status == "published", let id = UUID(uuidString: listing.id) else { return nil }
+        self.id = id
+        self.listing = listing
+    }
+
+    var title: String { listing.title }
+    var details: String { listing.publishedDescription ?? listing.description }
+    var category: ItemCategory { ItemCategory(rawValue: listing.category) ?? .other }
+}
+
 struct MarketplaceWantsScreen: View {
     @Environment(MarketplaceStore.self) private var store
     @Environment(MarketplaceNavigation.self) private var navigation
+    @Environment(SwapIntelligence.self) private var ai
     @State private var request = ""
     @State private var rank: [String] = []
     @State private var loadedListingID: String?
     @State private var edited = false
+    @State private var searchID: UUID?
+    @State private var suggestions: [Suggestion]?
+
+    private let maxPicks = 50
 
     private var offered: MarketplaceListing? { store.listingForWants(choosing: navigation.wantsListingID) }
+
+    private var candidates: [MarketplaceWantsCandidate] {
+        let picked = Set(rank)
+        return store.discover
+            .filter { $0.owner.id != store.trader?.id && !picked.contains($0.id) }
+            .compactMap(MarketplaceWantsCandidate.init)
+    }
 
     var body: some View {
         MarketPage(title: "Wants", subtitle: "Rank the items you’d take for each listing.") {
@@ -212,10 +239,19 @@ struct MarketplaceWantsScreen: View {
                     .tint(Color.emerald)
                     TextField("What would you like? (optional)", text: $request, axis: .vertical)
                         .lineLimit(2...4).marketField()
+                        .accessibilityIdentifier("market-wants-request")
                         .onChange(of: request) { _, new in
+                            clearSuggestions()
                             if new != (offered.wants?.request ?? "") { edited = true }
                         }
+                    Button("Suggest items") {
+                        suggestions = nil
+                        searchID = UUID()
+                    }
+                    .buttonStyle(.chunkySecondary)
+                    .disabled(searchID != nil || nonempty(request) == nil || request.count > 500 || rank.count >= maxPicks)
                 }
+                suggestionsSection
                 if rank.isEmpty {
                     MarketCard {
                         MarketHeading(title: "Nothing picked yet")
@@ -243,10 +279,71 @@ struct MarketplaceWantsScreen: View {
                 }
             }
         }
-        .onAppear { loadFromServer() }
-        .onChange(of: offered?.id) { _, _ in loadFromServer() }
+        .task(id: searchID) {
+            guard let ticket = searchID else { return }
+            await suggest(ticket: ticket)
+        }
+        .onAppear { loadFromServer(); ai.prewarm() }
+        .onDisappear { clearSuggestions() }
+        .onChange(of: offered?.id) { _, _ in
+            clearSuggestions()
+            loadFromServer()
+        }
         .onChange(of: offered?.wants?.likes) { _, _ in if !edited { loadFromServer() } }
         .onChange(of: offered?.wants?.request) { _, _ in if !edited { loadFromServer() } }
+    }
+
+    @ViewBuilder private var suggestionsSection: some View {
+        if searchID != nil {
+            MarketCard { ProgressView("Reading the listings…") }
+        } else if let suggestions {
+            let byID = Dictionary(candidates.map { ($0.id, $0.listing) }, uniquingKeysWith: { first, _ in first })
+            let available = suggestions.filter { byID[$0.itemID] != nil }
+            MarketCard {
+                MarketHeading(title: "Suggestions")
+                if available.isEmpty {
+                    Text("No suggestions left among items loaded in Discover.").foregroundStyle(Color.stone)
+                } else {
+                    Text("Based on items loaded in Discover. Add any you’d take, then save your wants.")
+                        .font(.footnote).foregroundStyle(Color.stone)
+                }
+            }
+            ForEach(available) { suggestion in
+                if let listing = byID[suggestion.itemID] {
+                    MarketCard {
+                        MarketplaceDiscoverRow(listing: listing)
+                        if listing.owner.isTest {
+                            Text("Test participant").font(.caption).foregroundStyle(Color.stone)
+                        }
+                        Text(suggestion.reason).font(.footnote).foregroundStyle(Color.stone)
+                        Button("Add to picks") {
+                            guard rank.count < maxPicks, !rank.contains(listing.id) else { return }
+                            rank.append(listing.id)
+                            edited = true
+                        }
+                        .buttonStyle(.chunkySecondary)
+                        .disabled(navigation.busy || rank.count >= maxPicks)
+                        .accessibilityLabel("Add \(listing.title) to picks")
+                    }
+                }
+            }
+        }
+    }
+
+    private func suggest(ticket: UUID) async {
+        guard let offerID = offered?.id, let text = nonempty(request) else {
+            clearSuggestions()
+            return
+        }
+        let result = await ai.suggestions(for: text, matching: candidates)
+        guard !Task.isCancelled, searchID == ticket, offered?.id == offerID, nonempty(request) == text else { return }
+        suggestions = result
+        searchID = nil
+    }
+
+    private func clearSuggestions() {
+        searchID = nil
+        suggestions = nil
     }
 
     private func rankedItem(id: String, index: Int) -> some View {
