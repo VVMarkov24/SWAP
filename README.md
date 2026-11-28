@@ -49,20 +49,12 @@ Nobody here can swap directly. SWAP finds the loop, everyone accepts, and each p
 
 <table>
   <tr>
-    <td align="center"><img src="docs/assets/screenshots/01-onboarding.png" width="190"><br><sub>Onboarding</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/02-discover.png" width="190"><br><sub>Discover</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/05-wants-ai-suggestions.png" width="190"><br><sub>Wants · AI suggestions</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/06-swaps-proposal-cycle-ring.png" width="190"><br><sub>5-person loop</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/screenshots/07-swaps-handover-code.png" width="190"><br><sub>Handover code</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/08-completed.png" width="190"><br><sub>Swapped</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/09-no-match-unblockers.png" width="190"><br><sub>Honest no-match</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/dark-06-swaps-proposal.png" width="190"><br><sub>Dark mode</sub></td>
+    <td align="center"><img src="docs/assets/screenshots/loop-line-marketplace.png" width="260"><br><sub>Loop Line · confirmed marketplace swap</sub></td>
+    <td align="center"><img src="docs/assets/screenshots/loop-line-dark.png" width="260"><br><sub>Loop Line · dark mode</sub></td>
   </tr>
 </table>
 
-<sub>All 25 screens: [`docs/assets/screenshots`](docs/assets/screenshots)</sub>
+[Earlier build screenshots](docs/assets/screenshots)
 
 ## Features
 
@@ -172,13 +164,13 @@ These are enforced in code and tests, and every pull request is checked against 
 - **No CO₂ or money-saved claims.**
 
 > [!NOTE]
-> The iOS demo runs on one device with a labelled community of 14 simulated test participants, so the full loop can be demoed alone. The matching itself is real: it runs on whatever you actually offer and pick. Sync between real devices is on the [roadmap](docs/roadmap.md).
+> The iOS demo runs on one device with a labelled community of 14 simulated test participants, so the full loop can be demoed alone. The matching itself is real: it runs on whatever you actually offer and pick. The shared marketplace uses the server mode described above.
 
 ## Roadmap
 
 - [x] **v0.1** — native iOS app, exact matching, consent + handover lifecycle, on-device AI
 - [ ] **v0.2 — SWAP Live**: browser companion for live swap sessions (join by QR, organiser console, presenter view)
-- [ ] Device-to-device sync, several items per person, Bulgarian localisation, TestFlight
+- [ ] Hosted marketplace, Bulgarian localisation, TestFlight
 
 Full plan: [docs/roadmap.md](docs/roadmap.md) · [milestones](https://github.com/VVMarkov24/SWAP/milestones)
 
