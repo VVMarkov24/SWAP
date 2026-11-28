@@ -7,8 +7,10 @@ Apple's on-device Foundation Models, which cost nothing.
 Historical live run: 2026-11-28, Xcode 27.2, macOS 27.0.1 host and the iPhone 18 Pro simulator (iOS 27.2 runtime).
 
 Current Wants responses contain listing IDs and fit only. SWAP writes the explanation using
-deterministic listing evidence or the listing's category. Live figures below describe the
-earlier model schema and should be remeasured with `--live`.
+deterministic listing evidence or the listing's category. A macOS run on 2026-11-28 with the
+current schema returned on-device picks for all 16 prompts, hit@3 of 16/16, recall@5 of 0.94,
+and no picks outside the expected or acceptable sets. The detailed figures below describe
+the earlier model schema.
 
 ## 1. Wants -> suggestions (10 prompts)
 
