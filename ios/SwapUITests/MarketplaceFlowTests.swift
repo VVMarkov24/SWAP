@@ -26,13 +26,16 @@ final class MarketplaceFlowTests: XCTestCase {
         XCTAssertTrue(wants.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(app.tabBars.buttons["Discover"].exists)
         wants.tap()
+        XCTAssertFalse(app.staticTexts["QA Headphones"].exists)
 
         // Browse a real published fixture before this trader has an offer.
         let request = app.textFields["market-wants-request"]
         XCTAssertTrue(request.waitForExistence(timeout: 10), app.debugDescription)
         request.tap()
         request.typeText("headphones")
-        app.buttons["Suggest items"].tap()
+        let suggest = app.buttons["Suggest items"]
+        for _ in 0..<3 where !suggest.isHittable { app.swipeUp() }
+        suggest.tap()
         let headphonesRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "QA Headphones")).firstMatch
         XCTAssertTrue(headphonesRow.waitForExistence(timeout: 20), app.debugDescription)
         headphonesRow.tap()
@@ -63,6 +66,13 @@ final class MarketplaceFlowTests: XCTestCase {
         app.launch()
         XCTAssertTrue(wants.waitForExistence(timeout: 20), app.debugDescription)
         wants.tap()
+        let postOfferSearch = app.textFields["market-wants-request"]
+        XCTAssertTrue(postOfferSearch.waitForExistence(timeout: 10), app.debugDescription)
+        postOfferSearch.tap()
+        postOfferSearch.typeText("headphones")
+        let postOfferSuggest = app.buttons["Suggest items"]
+        for _ in 0..<3 where !postOfferSuggest.isHittable { app.swipeUp() }
+        postOfferSuggest.tap()
         let savedHeadphones = app.buttons["Add QA Headphones to picks"]
         XCTAssertTrue(savedHeadphones.waitForExistence(timeout: 20), app.debugDescription)
         savedHeadphones.tap()
