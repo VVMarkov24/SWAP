@@ -1,0 +1,36 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Xcode
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.moved-aside
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.xcresult
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/*/Package.resolved
+
+# Editors and local tooling
+.vscode/
+.idea/
+.claude/
+*.swp
+
+# Local-only material (not part of the repo)
+_archive/
+
+# Secrets — never commit
+.env
+.env.*
+*.p12
+*.mobileprovision
