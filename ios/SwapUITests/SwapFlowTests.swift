@@ -43,6 +43,14 @@ final class SwapFlowTests: XCTestCase {
 
     func pause(_ s: Double) { Thread.sleep(forTimeInterval: s) }
 
+    func enter(_ text: String, in field: XCUIElement) {
+        field.tap()
+        if let existing = field.value as? String, !existing.isEmpty {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+        }
+        field.typeText(text)
+    }
+
     func onboard(shots: Bool) {
         let cont = wait(app.buttons["Continue"])
         pause(2.6)
@@ -59,32 +67,20 @@ final class SwapFlowTests: XCTestCase {
         pause(0.6)
         if shots { shot("04-onboarding-setup") }
         app.buttons["Begin swapping"].tap()
-        wait(app.tabBars.buttons["Discover"])
+        wait(app.tabBars.buttons["Home"])
         pause(1.0)
     }
 
     func pick(_ search: String, titlePrefix: String, shots: Bool) {
-        app.tabBars.buttons["Discover"].tap()
-        if shots { pause(0.8); shot("05-discover") }
-        let field = wait(app.searchFields.firstMatch)
-        field.tap()
-        field.typeText(search)
-        pause(0.8)
-        wait(button(startingWith: titlePrefix)).tap()
-        let take = wait(app.buttons["I'd take this"])
-        pause(0.8)
-        if shots { shot("06-item-detail") }
-        take.tap()
-        wait(app.buttons["In your picks"])
+        app.tabBars.buttons["Wants"].tap()
+        if shots { pause(0.8); shot("05-wants") }
+        let field = wait(app.descendants(matching: .any).matching(identifier: "wantsRequest").firstMatch)
+        enter(search, in: field)
+        app.buttons["Suggest"].tap()
+        wait(app.buttons["View \(titlePrefix)"], 20).tap()
+        wait(app.buttons["I'd take this"]).tap()
+        wait(app.buttons["Close"]).tap()
         pause(0.5)
-        app.buttons["Close"].firstMatch.tap()
-        pause(0.6)
-        // Leave search so the tab bar is reachable again.
-        for _ in 0..<2 where app.keyboards.count > 0 || app.searchFields.firstMatch.value as? String == search {
-            let close = app.buttons["Close"].firstMatch
-            if close.exists { close.tap() } else { app.buttons["Cancel"].firstMatch.tap() }
-            pause(0.6)
-        }
     }
 
     func offerTechItem(shots: Bool) {
@@ -136,20 +132,18 @@ final class SwapFlowTests: XCTestCase {
 
     func testHappyPath() {
         onboard(shots: true)
+        offerTechItem(shots: true)
         pick("skate", titlePrefix: "Street skateboard", shots: true)
 
         // Wants: natural language → suggestions (not added, keeps the loop deterministic)
         app.tabBars.buttons["Wants"].tap()
         let field = wait(app.descendants(matching: .any).matching(identifier: "wantsRequest").firstMatch)
-        field.tap()
-        field.typeText("something for my desk, compact")
+        enter("something for my desk, compact", in: field)
         app.buttons["Suggest"].tap()
         let added = button(startingWith: "Add ")
         _ = added.waitForExistence(timeout: 20)
         pause(1.0)
         shot("07-wants")
-
-        offerTechItem(shots: true)
 
         app.tabBars.buttons["Swaps"].tap()
         pause(0.8)
@@ -208,16 +202,16 @@ final class SwapFlowTests: XCTestCase {
         app.swipeDown(velocity: .fast)
         pause(0.6)
 
-        app.tabBars.buttons["Discover"].tap()
-        app.buttons["Profile and settings"].firstMatch.tap()
+        app.tabBars.buttons["Home"].tap()
+        app.buttons["Profile"].tap()
         pause(1.0)
         shot("21-profile")
     }
 
     func testDeclinePath() {
         onboard(shots: false)
-        pick("vinyl", titlePrefix: "Pink Floyd", shots: false)
         offerTechItem(shots: false)
+        pick("vinyl", titlePrefix: "Pink Floyd", shots: false)
         findSwap()
         wait(app.buttons["Accept swap"], 10).tap()
         // Viktor (test participant) always declines.
@@ -228,8 +222,8 @@ final class SwapFlowTests: XCTestCase {
 
     func testUserDeclines() {
         onboard(shots: false)
-        pick("skate", titlePrefix: "Street skateboard", shots: false)
         offerTechItem(shots: false)
+        pick("skate", titlePrefix: "Street skateboard", shots: false)
         findSwap()
         wait(app.buttons["Decline"], 10).tap()
         wait(app.buttons["Decline swap"]).tap()
@@ -240,8 +234,8 @@ final class SwapFlowTests: XCTestCase {
 
     func testNoMatchThenUnblock() {
         onboard(shots: false)
-        pick("camera", titlePrefix: "Fujifilm", shots: false)
         offerTechItem(shots: false)
+        pick("camera", titlePrefix: "Fujifilm", shots: false)
         findSwap()
         wait(app.staticTexts["No loop yet"], 10)
         pause(1.5)

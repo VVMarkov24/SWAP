@@ -34,9 +34,6 @@ struct MarketplaceTabs: View {
             Tab("Home", systemImage: "point.topleft.down.to.point.bottomright.curvepath", value: AppTab.home) {
                 MarketplaceHome()
             }
-            Tab("Discover", systemImage: "square.grid.2x2", value: AppTab.discover) {
-                MarketplaceDiscover()
-            }
             Tab("Swaps", systemImage: "arrow.triangle.2.circlepath", value: AppTab.swaps) {
                 MarketplaceSwaps()
             }
@@ -47,6 +44,9 @@ struct MarketplaceTabs: View {
             Tab("Wants", systemImage: "heart", value: AppTab.wants) {
                 MarketplaceWantsScreen()
             }
+        }
+        .onChange(of: navigation.tab) { _, tab in
+            if tab == .discover { navigation.tab = .wants }
         }
         .tint(Color.emerald)
         .environment(navigation)
@@ -132,7 +132,7 @@ struct MarketplaceHome: View {
             }
             HStack(alignment: .top, spacing: 12) {
                 tile("Wants", icon: "heart.fill", tone: .lilac, tab: .wants)
-                tile("Discover", icon: "square.grid.2x2.fill", tone: .bone, tab: .discover)
+                tile("My item", icon: "shippingbox.fill", tone: .bone, tab: .myItem)
             }
         }
         .refreshable { try? await store.refresh() }

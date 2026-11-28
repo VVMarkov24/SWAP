@@ -10,6 +10,8 @@ struct WantsView: View {
     @State private var suggestions: [Suggestion] = []
     @State private var thinking = false
     @State private var searched = false
+    @State private var lastSearchRequest: String?
+    @State private var details: Item?
     @State private var newDealBreaker = ""
     @State private var editMode: EditMode = .inactive
     @FocusState private var requestFocused: Bool
@@ -29,6 +31,13 @@ struct WantsView: View {
             .scrollDismissesKeyboard(.interactively)
             .glowBackground()
             .navigationTitle("Wants")
+            .sheet(item: $details) { item in ItemDetailSheet(itemID: item.id) }
+            .onChange(of: request) { _, new in
+                if new.trimmingCharacters(in: .whitespacesAndNewlines) != lastSearchRequest {
+                    suggestions = []
+                    searched = false
+                }
+            }
             .environment(\.editMode, $editMode)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { ProfileButton() }
@@ -52,62 +61,38 @@ struct WantsView: View {
     private var describeSection: some View {
         Section {
             VStack(alignment: .leading, spacing: Space.s) {
-                TextField("Anything for my desk setup, preferably compact", text: $request, axis: .vertical)
+                TextField("What would you like?", text: $request, axis: .vertical)
                     .lineLimit(2...4)
                     .focused($requestFocused)
                     .submitLabel(.search)
                     .onSubmit { Task { await suggest() } }
                     .accessibilityLabel("Describe what you'd like")
                     .accessibilityIdentifier("wantsRequest")
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                    Label(ai.statusLabel, systemImage: ai.isOnDeviceModelAvailable ? "sparkles" : "text.magnifyingglass")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.emerald)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.boneDeep, in: .capsule)
-                    Spacer()
-                    Button {
-                        Task { await suggest() }
-                    } label: {
-                        if thinking {
-                            ProgressView().controlSize(.small).padding(.horizontal, 12)
-                        } else {
-                            Text("Suggest").font(.subheadline.weight(.semibold)).padding(.horizontal, 4)
+                Button("Suggest") { Task { await suggest() } }
+                    .buttonStyle(FirstRunButtonStyle())
+                    .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || request.count > 500 || thinking)
+                if request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("Try an example search").font(.subheadline.weight(.semibold))
+                    ForEach(["A board game", "Headphones for the bus", "Something for my desk"], id: \.self) { example in
+                        Button {
+                            request = example
+                            lastSearchRequest = example
+                            Task { await suggest() }
+                        } label: {
+                            Label(example, systemImage: "magnifyingglass")
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
-                    }
-                    .buttonStyle(.chunky)
-                    .tint(.actionFill)
-                    .disabled(request.trimmingCharacters(in: .whitespaces).isEmpty || thinking)
-                    }
-                    VStack(alignment: .leading, spacing: Space.s) {
-                    Label(ai.statusLabel, systemImage: ai.isOnDeviceModelAvailable ? "sparkles" : "text.magnifyingglass")
-                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.plain)
                         .foregroundStyle(Color.emerald)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.boneDeep, in: .capsule)
-                    Button {
-                        Task { await suggest() }
-                    } label: {
-                        if thinking {
-                            ProgressView().controlSize(.small).padding(.horizontal, 12)
-                        } else {
-                            Text("Suggest").font(.subheadline.weight(.semibold)).padding(.horizontal, 4)
-                        }
-                    }
-                    .buttonStyle(.chunky)
-                    .tint(.actionFill)
-                    .disabled(request.trimmingCharacters(in: .whitespaces).isEmpty || thinking)
                     }
                 }
             }
             .padding(.vertical, 4)
         } header: {
-            Text("Describe it")
+            Text("What would you like?")
         } footer: {
-            Text("Suggestions come only from items listed right now. Nothing counts until you add it.")
+            Text("Search actual items in this practice community. Open an item to check its details before adding it.")
         }
         .listRowBackground(Color.paper.opacity(0.8))
     }
@@ -127,7 +112,7 @@ struct WantsView: View {
                     Text("Nothing listed fits that yet")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.ink)
-                    Text("Try broader words, or browse Discover. swap won't invent items that aren't there.")
+                    Text("Try a different description or one of the example searches.")
                         .font(.footnote)
                         .foregroundStyle(Color.stone)
                 }
@@ -136,7 +121,11 @@ struct WantsView: View {
                 ForEach(suggestions) { s in
                     if let item = store.item(s.itemID) {
                         VStack(alignment: .leading, spacing: Space.s) {
-                            ItemRow(item: item, caption: s.reason, thumb: 56)
+                            Button { details = item } label: {
+                                ItemRow(item: item, caption: s.reason, thumb: 56)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("View \(item.title)")
                             HStack {
                                 if store.participant(item.ownerID)?.isTestParticipant == true {
                                     Text("Test participant")
@@ -150,7 +139,7 @@ struct WantsView: View {
                                     Label("Add to picks", systemImage: "plus")
                                         .font(.subheadline.weight(.semibold))
                                 }
-                                .buttonStyle(.chunky)
+                                .buttonStyle(FirstRunButtonStyle())
                                 .tint(.actionFill)
                                 .accessibilityLabel("Add \(item.title) to your picks")
                             }
@@ -188,13 +177,9 @@ struct WantsView: View {
                     Text("No picks yet")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.ink)
-                    Text("Describe what you'd like above, or tap “I'd take this” on items in Discover.")
+                    Text("Search above, then add the things you’d accept in a swap.")
                         .font(.footnote)
                         .foregroundStyle(Color.stone)
-                    Button("Browse Discover") { router.tab = .discover }
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Color.emerald)
-                        .padding(.top, 2)
                 }
                 .padding(.vertical, 6)
             } else {
@@ -276,11 +261,13 @@ struct WantsView: View {
         let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !thinking else { return }
         requestFocused = false
+        lastSearchRequest = text
         store.setRequest(text)
         withMotion(Motion.smooth) { thinking = true; searched = true }
         let picked = Set(store.myWants.acceptable)
         let candidates = store.availableItems.filter { !picked.contains($0.id) }
         let result = await ai.suggestions(for: text, in: candidates, dealBreakers: store.myWants.dealBreakers, limit: 5)
+        guard request.trimmingCharacters(in: .whitespacesAndNewlines) == text else { thinking = false; return }
         let currentPicks = Set(store.myWants.acceptable)
         let currentMatches = result.compactMap { store.item($0.itemID) }.filter { !currentPicks.contains($0.id) }
         let eligibleIDs = Set(WantsMatcher.eligible(currentMatches, dealBreakers: store.myWants.dealBreakers).map(\.id))
