@@ -22,7 +22,7 @@ flowchart TD
   P -->|no media / unreadable video or photos| N[needs_more_info]
   P --> M[Select <=8 photos + <=6 frames, downscale to 1280px JPEG, dedupe] --> C{Cache hit?}
   C -->|yes| OUT[ValuationResult]
-  C --> A["(a) Vision: Opus 5.5, structured output, Zod, 1 repair"]
+  C --> A["(a) Vision: Sonnet 5.5, structured output, Zod, 1 repair"]
   A -->|prohibited/unsafe/non-physical| R
   A -->|refusal, invalid, mismatch, unidentifiable, bad photos| N
   A --> B["(b) Price: Sonnet 5.5 + web_search/web_fetch (max 3+3)"]
@@ -39,11 +39,13 @@ flowchart TD
 
 | Pass | Model | Typical tokens | Typical cost |
 |---|---|---|---|
-| (a) vision | `claude-opus-5-5`, effort medium | ~15k in (10 images x ~1.5k), ~3k out | ~$0.12 |
-| (b) price | `claude-sonnet-5-5`, effort medium | ~40k in, ~1.5k out, 2-3 searches | ~$0.12 |
-| (d) polish / repair | `claude-haiku-5-5`, effort low | ~1k in, ~0.3k out | <$0.001 |
+| (a) vision | `claude-sonnet-5-5`, effort medium | ~15k in (10 images x ~1.5k), ~3k out | ~$0.06 |
+| (b) price | `claude-sonnet-5-5`, effort medium | ~40k in, ~1.5k out, 2-3 searches | ~$0.12-$0.13 |
+| (d) polish / repair | `claude-haiku-5-5`, effort low | ~1k in, ~0.3k out | ~$0.0003 |
 
-Typical ~$0.25 and 30-90 s per valuation (sequential a -> b -> d). Hard caps: $1.00/valuation, $3/owner/day, $50/day (in-memory). Prices from the claude-api skill list prices (2026-11-03); web search $10/1k. Derivation: image tokens ~ w*h/784; search input assumes results are re-read across server iterations.
+Typical token-based total is about $0.155 per valuation, then $0.01 per web search (2-3 searches brings the estimate to roughly $0.18-$0.19). Latency has not been measured live. The first two stages run sequentially and use the faster Sonnet 5.5 for vision; Haiku 5.5 remains the fast repair/polish model. Hard caps: $1.00/valuation, $3/owner/day, $50/day (in-memory). List prices checked 2026-11-28: [Sonnet 5.5](https://platform.claude.com/docs/en/models/sonnet-5-5/overview), [Haiku 5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview), and [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing). Estimates use published base input/output rates; first-run cache writes can raise prompt input costs (5-minute writes are 1.25x input), while cache reads lower them. Haiku input is $0.10/MTok through 100k prompt tokens and $0.50/MTok above that. Web search is $10/1k. Derivation: image tokens ~ w*h/784; search input assumes results are re-read across server iterations.
+
+Legacy `claude-opus-*` model values are accepted for compatibility but mapped at config load: vision and search use Sonnet 5.5; light work uses Haiku 5.5. No Opus model id is sent to the provider.
 
 The basic `web_search_20250305` / `web_fetch_20250910` tools are used on purpose: the grounding filter needs the raw page text in the response, which dynamic filtering (`_20260209+`) routes through code execution.
 

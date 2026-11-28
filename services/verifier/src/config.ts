@@ -18,7 +18,7 @@ const csv = z
 const EnvSchema = z.object({
   ANTHROPIC_API_KEY: z.string().optional(),
   VERIFIER_DISABLED: flag,
-  VERIFIER_VISION_MODEL: z.string().default("claude-opus-5-5"),
+  VERIFIER_VISION_MODEL: z.string().default("claude-sonnet-5-5"),
   VERIFIER_VISION_EFFORT: Effort.default("medium"),
   VERIFIER_SEARCH_MODEL: z.string().default("claude-sonnet-5-5"),
   VERIFIER_SEARCH_EFFORT: Effort.default("medium"),
@@ -72,9 +72,18 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (e.VERIFIER_PRICE_ALLOWED_DOMAINS.length && e.VERIFIER_PRICE_BLOCKED_DOMAINS.length) {
     throw new Error("Set VERIFIER_PRICE_ALLOWED_DOMAINS or VERIFIER_PRICE_BLOCKED_DOMAINS, not both (the API rejects both).");
   }
+  // Keep legacy Opus environment values working, but never send an Opus model
+  // id to the provider. Route each stage to its current supported model tier.
+  const stageModel = (model: string, fallback: string) =>
+    /^claude-opus-/i.test(model) ? fallback : model;
+  const models = {
+    vision: stageModel(e.VERIFIER_VISION_MODEL, "claude-sonnet-5-5"),
+    search: stageModel(e.VERIFIER_SEARCH_MODEL, "claude-sonnet-5-5"),
+    light: stageModel(e.VERIFIER_LIGHT_MODEL, "claude-haiku-5-5"),
+  };
   const cfg: VerifierConfig = {
     disabled: e.VERIFIER_DISABLED,
-    models: { vision: e.VERIFIER_VISION_MODEL, search: e.VERIFIER_SEARCH_MODEL, light: e.VERIFIER_LIGHT_MODEL },
+    models,
     effort: { vision: e.VERIFIER_VISION_EFFORT, search: e.VERIFIER_SEARCH_EFFORT },
     polish: e.VERIFIER_POLISH,
     budget: {
