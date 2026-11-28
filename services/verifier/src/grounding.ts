@@ -129,7 +129,7 @@ function currencyAmountInText(price: number, currency: string, text: string): bo
 }
 
 function hasNonComparableTerms(quote: string): boolean {
-  return /\b(?:deposit|rental|rent|hire|monthly|weekly|daily|per\s+(?:month|week|day)|used|second[ -]hand|pre[ -]owned|refurb(?:ished)?|installments?|down\s+payment)\b|\/\s*(?:month|week|day)\b/iu.test(quote);
+  return /(?<![\p{L}\p{N}_])(?:deposit|rental|rent|hire|monthly|weekly|daily|per\s+(?:month|week|day)|used|second[ -]hand|pre[ -]owned|refurb(?:ished)?|installments?|down\s+payment|втора\s+употреба|употребяван(?:а|о|и)?|под\s+наем|месечн(?:а|и|о)?\s+вноск(?:а|и)?|на\s+месец|месец|депозит|капаро)(?![\p{L}\p{N}_])|\/\s*(?:month|week|day|месец|седмица|ден)(?![\p{L}\p{N}_])/iu.test(quote);
 }
 
 /** Model-code-like tokens ("WH-1000XM5" -> "wh1000xm5") used to check an offer is the same product. */
