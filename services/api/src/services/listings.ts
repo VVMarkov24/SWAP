@@ -301,8 +301,8 @@ export async function getWants(ctx: AppContext, ownerId: string, id: string) {
 }
 
 /**
- * Replaces the ranked likes for one of the caller's listings. Likes must be published listings of OTHER
- * traders. Open offers that relied on a like that was removed are canceled. Then the matcher refreshes options across the market.
+ * Replaces the ranked likes for one of the caller's listings. New likes must be published listings of OTHER
+ * traders. An existing pick can be retained while its item is unavailable. Open offers that relied on a like that was removed are canceled. Then the matcher refreshes options across the market.
  */
 export async function setWants(ctx: AppContext, ownerId: string, id: string, input: { likes: string[]; request: string }) {
   const likes = input.likes;
@@ -321,12 +321,15 @@ export async function setWants(ctx: AppContext, ownerId: string, id: string, inp
       if (!cur || cur.owner_id !== ownerId) throw notFound("Listing");
       throw conflict("invalid_state", `Wants cannot be changed while the listing is "${cur.status}".`, { status: cur.status });
     }
-    if (likes.length) {
-      const found = await trx.selectFrom("listings").select(["id", "owner_id"]).where("id", "in", likes).where("status", "=", "published").execute();
+    const previous = await trx.selectFrom("listing_wants").select("liked_listing_id").where("listing_id", "=", id).execute();
+    const previousIds = new Set(previous.map(({ liked_listing_id }) => liked_listing_id));
+    const added = likes.filter((liked) => !previousIds.has(liked));
+    if (added.length) {
+      const found = await trx.selectFrom("listings").select(["id", "owner_id"]).where("id", "in", added).where("status", "=", "published").execute();
       const ok = new Set(found.filter((f) => f.owner_id !== ownerId).map((f) => f.id));
-      const bad = likes.filter((l) => !ok.has(l));
+      const bad = added.filter((l) => !ok.has(l));
       if (bad.length) {
-        throw unprocessable("invalid_likes", "You can only like published items that belong to other traders.", { unavailable: bad });
+        throw unprocessable("invalid_likes", "New picks must be published items that belong to other traders.", { unavailable: bad });
       }
     }
     await trx.deleteFrom("listing_wants").where("listing_id", "=", id).execute();

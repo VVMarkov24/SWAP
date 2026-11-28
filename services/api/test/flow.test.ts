@@ -373,6 +373,17 @@ describe("offers", () => {
     expect(offers[0]!.size).toBe(3);
   });
 
+  it("can update wants while retaining an earlier pick that became unavailable", async () => {
+    const s = await shared();
+    const { withdrawListing } = await import("../src/services/listings");
+    await withdrawListing(ctx, s.B, s.b1);
+    const result = await setWants(ctx, s.A, s.a1, { likes: [s.c1, s.b1], request: "Add a note" });
+    expect(result.likes).toEqual([s.c1, s.b1]);
+    await setWants(ctx, s.A, s.a1, { likes: [s.c1], request: "" });
+    await expect(like(s.A, s.a1, [s.c1, s.b1])).rejects.toMatchObject({ code: "invalid_likes" });
+    expect((await listOffersForTrader(ctx, s.A, "open")).map((offer) => offer.you.receives.id)).toEqual([s.c1]);
+  });
+
   it("withdrawing an item cancels offers that include it", async () => {
     const s = await shared();
     const { withdrawListing } = await import("../src/services/listings");
