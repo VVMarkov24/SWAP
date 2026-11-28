@@ -142,14 +142,16 @@ export async function registerMedia(
   });
 }
 
-export async function deleteMedia(ctx: AppContext, ownerId: string, listingId: string, mediaId: string): Promise<MediaTable> {
+export async function deleteMedia(ctx: AppContext, ownerId: string, listingId: string, mediaId: string): Promise<string[]> {
   return withTx(ctx, async (tx) => {
     await touchEditable(tx, ctx, ownerId, listingId);
-    const m = await tx.trx.selectFrom("media").selectAll().where("id", "=", mediaId).where("listing_id", "=", listingId).executeTakeFirst();
-    if (!m) throw notFound("Media");
-    // Frames extracted from a deleted video go with it.
-    await tx.trx.deleteFrom("media").where("listing_id", "=", listingId).where((eb) => eb.or([eb("id", "=", mediaId), eb("source_video_id", "=", mediaId)])).execute();
-    return m;
+    const deleted = await tx.trx.deleteFrom("media")
+      .where("listing_id", "=", listingId)
+      .where((eb) => eb.or([eb("id", "=", mediaId), eb("source_video_id", "=", mediaId)]))
+      .returning("path")
+      .execute();
+    if (deleted.length === 0) throw notFound("Media");
+    return deleted.map((item) => item.path);
   });
 }
 

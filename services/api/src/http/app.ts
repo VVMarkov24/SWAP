@@ -129,8 +129,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       throw badRequest("file_required", "No file in the request.");
     });
     api.delete("/listings/:id/media/:mediaId", async (req, reply) => {
-      const m = await deleteMedia(ctx, me(req), idOf(req), idOf(req, "mediaId"));
-      await removeStored(ctx.config.uploadDir, m.path);
+      const paths = await deleteMedia(ctx, me(req), idOf(req), idOf(req, "mediaId"));
+      await Promise.all(paths.map((path) => removeStored(ctx.config.uploadDir, path)));
       return reply.code(204).send();
     });
     api.get("/media/:id", async (req, reply) => {

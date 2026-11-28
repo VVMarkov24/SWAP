@@ -1,3 +1,5 @@
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ListingSubmission, ValuationProvider, ValuationResult } from "@swap/contracts";
 import { buildApp } from "../src/http/app";
@@ -87,6 +89,32 @@ describe("HTTP: listing lifecycle and authz", () => {
     const mediaUrl = pub.media[0].url as string;
     expect((await call("GET", mediaUrl, b.token)).statusCode).toBe(200);
     await app.close();
+  });
+
+  it("deletes linked frame files when the owner removes a video", async () => {
+    const a = await trader(ctx, "Ana");
+    const app = await buildApp(ctx);
+    const authorization = `Bearer ${a.token}`;
+    try {
+      const { id } = (await app.inject({
+        method: "POST", url: "/listings", headers: { authorization }, payload: { title: "Desk lamp" },
+      })).json();
+      const mediaUrl = `/listings/${id}/media`;
+      const upload = (body: ReturnType<typeof multipartBody>) =>
+        app.inject({ method: "POST", url: mediaUrl, headers: { authorization, ...body.headers }, payload: body.payload });
+      const video = await upload(multipartBody({}, { name: "lamp.mp4", type: "video/mp4", data: Buffer.from("\0\0\0\x18ftypmp42") }));
+      const videoId = video.json().id;
+      expect(video.statusCode).toBe(201);
+      const frame = await upload(multipartBody({ kind: "video_frame", sourceVideoId: videoId }, { name: "frame.png", type: "image/png", data: PNG }));
+      expect(frame.statusCode).toBe(201);
+      const dir = join(ctx.config.uploadDir, id);
+      expect(await readdir(dir)).toHaveLength(2);
+      expect((await app.inject({ method: "DELETE", url: `${mediaUrl}/${videoId}`, headers: { authorization } })).statusCode).toBe(204);
+      expect(await readdir(dir)).toEqual([]);
+      expect((await app.inject({ url: frame.json().url, headers: { authorization } })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
   });
 
   it("limits anonymous signups by IP and uploads and submissions per trader", async () => {
