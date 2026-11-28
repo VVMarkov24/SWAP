@@ -5,7 +5,7 @@ import { conflict, notFound, unprocessable } from "../errors";
 import type { MediaTable } from "../db/types";
 import type { CreateListingInput, PatchListingInput } from "../schemas";
 import { loadMedia, ownerView, publicView, type ListingRow } from "./listing-views";
-import { runForTrader } from "./matching";
+import { refreshMarketplace } from "./matching";
 import { cancelOpenOffers, cancelOpenOffersTouching } from "./offers";
 import { getTraders, toPublicTrader } from "./traders";
 
@@ -239,7 +239,7 @@ export async function approveListing(
     .where("current_valuation_id", "=", row.current_valuation_id)
     .executeTakeFirst();
   if (n(r) === 0) throw conflict("invalid_state", "The listing changed while you were approving it. Reload and try again.");
-  await safeMatch(ctx, ownerId);
+  await refreshMarketplace(ctx);
   return (await getListing(ctx, id))!;
 }
 
@@ -291,8 +291,7 @@ export async function getWants(ctx: AppContext, ownerId: string, id: string) {
 
 /**
  * Replaces the ranked likes for one of the caller's listings. Likes must be published listings of OTHER
- * traders. Open offers that relied on a like that was removed are canceled. Then the matcher runs for the
- * caller (failures there never fail the request).
+ * traders. Open offers that relied on a like that was removed are canceled. Then the matcher refreshes options across the market.
  */
 export async function setWants(ctx: AppContext, ownerId: string, id: string, input: { likes: string[]; request: string }) {
   const likes = input.likes;
@@ -333,17 +332,20 @@ export async function setWants(ctx: AppContext, ownerId: string, id: string, inp
       .$if(likes.length > 0, (q) => q.where("offer_participants.receive_listing_id", "not in", likes))
       .execute();
     await cancelOpenOffers(tx, ctx, stale.map((s) => s.id).sort(), "A participant changed what they want");
+    // Existing proposals keep their decisions when only the preference order changes.
+    if (likes.length) {
+      await trx.updateTable("offer_participants").set((eb) => ({
+        receive_rank: eb.selectFrom("listing_wants").select("rank")
+          .where("listing_id", "=", id)
+          .whereRef("liked_listing_id", "=", "offer_participants.receive_listing_id"),
+      }))
+        .where("give_listing_id", "=", id)
+        .where("offer_id", "in", trx.selectFrom("offers").select("id").where("status", "=", "open"))
+        .execute();
+    }
   });
-  await safeMatch(ctx, ownerId);
+  await refreshMarketplace(ctx);
   return getWants(ctx, ownerId, id);
-}
-
-async function safeMatch(ctx: AppContext, traderId: string): Promise<void> {
-  try {
-    await runForTrader(ctx, traderId);
-  } catch (err) {
-    console.error("match run failed", err instanceof Error ? err.message : err);
-  }
 }
 
 // -------------------------------------------------------------------------------------------------------

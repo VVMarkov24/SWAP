@@ -24,18 +24,9 @@ class Rollback extends Error {}
 
 /**
  * Persists one option as an `open` offer. Idempotent: a live offer for the same cycle (unique partial index)
- * or a previously declined cycle yields null. Re-checks inside the transaction that every item is still
- * published. Notifies every participant with `offer_new`.
+ * or a previously declined cycle yields null. Re-checks item availability and every like under the write lock. Notifies every participant with `offer_new`.
  */
 export async function createOfferFromOption(ctx: AppContext, option: Option): Promise<string | null> {
-  const declined = await ctx.db
-    .selectFrom("offers")
-    .select("id")
-    .where("signature", "=", option.signature)
-    .where("status", "=", "declined")
-    .executeTakeFirst();
-  if (declined) return null;
-
   const traders = await getTraders(ctx, option.participantIds);
   const id = newId();
   const now = iso(ctx);
@@ -77,6 +68,20 @@ export async function createOfferFromOption(ctx: AppContext, option: Option): Pr
         .execute();
       if (published.length !== listingIds.length) throw new Rollback();
 
+      const declined = await trx.selectFrom("offers").select("id")
+        .where("signature", "=", option.signature)
+        .where("status", "=", "declined")
+        .executeTakeFirst();
+      if (declined) throw new Rollback();
+
+      const wants = await trx.selectFrom("listing_wants").select(["listing_id", "liked_listing_id", "rank"])
+        .where("listing_id", "in", listingIds)
+        .where("liked_listing_id", "in", listingIds)
+        .execute();
+      const ranks = new Map(wants.map((want) => [`${want.listing_id}:${want.liked_listing_id}`, want.rank]));
+      const currentRank = (leg: Option["legs"][number]) => ranks.get(`${leg.receiverListingId}:${leg.listingId}`);
+      if (option.legs.some((leg) => currentRank(leg) === undefined)) throw new Rollback();
+
       const busy = await trx
         .selectFrom("offer_participants")
         .innerJoin("offers", "offers.id", "offer_participants.offer_id")
@@ -97,7 +102,7 @@ export async function createOfferFromOption(ctx: AppContext, option: Option): Pr
             receive_listing_id: l.listingId,
             give_to_id: receiverOfListing.get(l.receiverListingId)!,
             receive_from_id: l.giverId,
-            receive_rank: l.receiverRank,
+            receive_rank: currentRank(l)!,
             value_gap: l.valueGap,
             decision: "pending" as const,
             decided_at: null,

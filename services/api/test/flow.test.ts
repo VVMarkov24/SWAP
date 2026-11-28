@@ -3,7 +3,7 @@ import type { ListingSubmission, ValuationProvider, ValuationResult } from "@swa
 import { buildApp } from "../src/http/app";
 import { drainJobs } from "../src/jobs/valuation";
 import { setWants } from "../src/services/listings";
-import { acceptOffer, declineOffer, getOfferForTrader, listOffersForTrader } from "../src/services/offers";
+import { acceptOffer, createOfferFromOption, declineOffer, getOfferForTrader, listOffersForTrader } from "../src/services/offers";
 import { listNotifications } from "../src/services/notifications";
 import { MockValuationProvider } from "../src/valuation/mock";
 import { PNG, makeCtx, multipartBody, publish, trader } from "./helpers/fixtures";
@@ -178,6 +178,61 @@ describe("offers", () => {
     expect(offers[0]!.includesTestParticipants).toBe(true);
     expect(offers[0]!.valueFairness.isEstimate).toBe(true);
     expect(await types(s.A)).toEqual(expect.arrayContaining(["offer_new"]));
+  });
+
+  it("re-ranks existing open offers without losing an acceptance", async () => {
+    const s = await shared();
+    const [first] = await listOffersForTrader(ctx, s.A, "open");
+    await acceptOffer(ctx, s.A, first!.id);
+    await like(s.A, s.a1, [s.b1, s.c1]);
+
+    const offers = await listOffersForTrader(ctx, s.A, "open");
+    expect(offers.map((offer) => offer.you.receives.id)).toEqual([s.b1, s.c1]);
+    expect(offers[1]).toMatchObject({ id: first!.id, you: { decision: "accepted" } });
+  });
+
+  it("discards a stale matching result if someone removes a like before the offer is written", async () => {
+    const s = await shared();
+    const { previewOptions } = await import("../src/services/matching");
+    const { options } = await previewOptions(ctx, s.A);
+    const staleOption = options.find((option) => option.participantIds.includes(s.C))!;
+    expect(staleOption).toBeDefined();
+
+    await like(s.A, s.a1, [s.b1]);
+    expect(await createOfferFromOption(ctx, staleOption)).toBeNull();
+    expect(await listOffersForTrader(ctx, s.C, "open")).toEqual([]);
+    expect((await types(s.C)).filter((type) => type === "offer_new")).toHaveLength(1);
+  });
+
+  it("offers a longer trade after the last eligible pair is declined", async () => {
+    const [A, B, C, D] = await Promise.all(["A", "B", "C", "D"].map((name) => trader(ctx, name)));
+    const a1 = await publish(ctx, A!.trader.id, "a1", [100, 120]);
+    const b1 = await publish(ctx, B!.trader.id, "b1", [100, 120]);
+    const c1 = await publish(ctx, C!.trader.id, "c1", [100, 120]);
+    const d1 = await publish(ctx, D!.trader.id, "d1", [100, 120]);
+    await like(A!.trader.id, a1, [b1]);
+    await like(B!.trader.id, b1, [a1]);
+    await like(C!.trader.id, c1, [d1]);
+    await like(D!.trader.id, d1, [c1]);
+    await like(A!.trader.id, a1, [b1, c1]);
+    await like(C!.trader.id, c1, [d1, b1]);
+
+    const [pair] = await listOffersForTrader(ctx, A!.trader.id, "open");
+    expect(pair?.size).toBe(2);
+    expect(await listOffersForTrader(ctx, A!.trader.id, "open")).toHaveLength(1);
+    const app = await buildApp(ctx);
+    try {
+      const response = await app.inject({
+        method: "POST", url: `/offers/${pair!.id}/decline`,
+        headers: { authorization: `Bearer ${B!.token}` },
+      });
+      expect(response.statusCode).toBe(200);
+      const next = await listOffersForTrader(ctx, A!.trader.id, "open");
+      expect(next.map((offer) => offer.size)).toEqual([3]);
+      expect(next[0]?.you.receives.id).toBe(c1);
+    } finally {
+      await app.close();
+    }
   });
 
   it("first offer accepted by everyone wins; the one sharing an item is canceled", async () => {

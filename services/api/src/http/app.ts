@@ -14,7 +14,7 @@ import { browseListings, createListing, deleteMedia, getOwned, getWants, myListi
 import { ownerView, mediaView } from "../services/listing-views";
 import { listNotifications, markRead } from "../services/notifications";
 import { acceptOffer, cancelConfirmedOffer, confirmReceived, declineOffer, getOfferForTrader, listOffersForTrader, setHandover } from "../services/offers";
-import { runForTrader } from "../services/matching";
+import { refreshMarketplace, runForTrader } from "../services/matching";
 import { authenticate, createTrader, renameTrader, toPublicTrader, type TraderRow } from "../services/traders";
 import { installErrorHandler, parse } from "./errors";
 import { allowedTypes, inferKind, maxBytes, removeStored, storeFile, type MediaKind } from "./upload";
@@ -147,7 +147,12 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     });
     api.get("/offers/:id", async (req) => getOfferForTrader(ctx, me(req), idOf(req)));
     api.post("/offers/:id/accept", async (req) => { await acceptOffer(ctx, me(req), idOf(req)); return getOfferForTrader(ctx, me(req), idOf(req)); });
-    api.post("/offers/:id/decline", async (req) => { await declineOffer(ctx, me(req), idOf(req)); return getOfferForTrader(ctx, me(req), idOf(req)); });
+    api.post("/offers/:id/decline", async (req) => {
+      const id = idOf(req);
+      await declineOffer(ctx, me(req), id);
+      await refreshMarketplace(ctx);
+      return getOfferForTrader(ctx, me(req), id);
+    });
     api.post("/offers/:id/cancel", async (req) => { await cancelConfirmedOffer(ctx, me(req), idOf(req)); return getOfferForTrader(ctx, me(req), idOf(req)); });
     api.put("/offers/:id/handover", async (req) => { await setHandover(ctx, me(req), idOf(req), parse(handoverSchema, req.body)); return getOfferForTrader(ctx, me(req), idOf(req)); });
     api.post("/offers/:id/handover/receive", async (req) => { await confirmReceived(ctx, me(req), idOf(req), parse(receiveSchema, req.body).code); return getOfferForTrader(ctx, me(req), idOf(req)); });

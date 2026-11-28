@@ -38,7 +38,8 @@ export async function loadGraph(ctx: AppContext): Promise<MatchGraph> {
   const likes = new Map<string, string[]>();
   const wants = await ctx.db.selectFrom("listing_wants").select(["listing_id", "liked_listing_id"]).orderBy("listing_id").orderBy("rank").execute();
   for (const w of wants) (likes.get(w.listing_id) ?? likes.set(w.listing_id, []).get(w.listing_id)!).push(w.liked_listing_id);
-  return { nodes, likes };
+  const declined = await ctx.db.selectFrom("offers").select("signature").where("status", "=", "declined").execute();
+  return { nodes, likes, declinedSignatures: new Set(declined.map((row) => row.signature)) };
 }
 
 /** Ranked options for a trader, computed now. Nothing is persisted. */
@@ -66,4 +67,13 @@ export async function runGlobal(ctx: AppContext): Promise<string[]> {
     if (id) created.push(id);
   }
   return created;
+}
+
+/** A committed marketplace change is valid even if a matching pass fails. The scheduler can retry it. */
+export async function refreshMarketplace(ctx: AppContext): Promise<void> {
+  try {
+    await runGlobal(ctx);
+  } catch (err) {
+    console.error("match run failed", err instanceof Error ? err.message : err);
+  }
 }

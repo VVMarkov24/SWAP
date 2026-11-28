@@ -115,6 +115,7 @@ function cyclesThrough(
   edges: Map<string, Edge[]>,
   owner: (id: string) => string,
   maxLen: number,
+  declined: ReadonlySet<string> | undefined,
   budget: { left: number },
   out: Map<string, Option>,
 ): void {
@@ -130,7 +131,7 @@ function cyclesThrough(
       if (e.to === startId) {
         if (path.length >= 2) {
           const opt = makeOption(path, [...pathEdges, e], owner);
-          out.set(opt.signature, opt);
+          if (!declined?.has(opt.signature)) out.set(opt.signature, opt);
         }
       } else if (path.length < maxLen && !onPath.has(e.to) && !owners.has(owner(e.to))) {
         path.push(e.to);
@@ -150,24 +151,31 @@ function cyclesThrough(
 
 /** Ranked options for one trader. See the module comment for the exact rules. */
 export function findOptionsForTrader(graph: MatchGraph, traderId: string, cfg: MatchConfig): SearchResult {
+  return findPreparedOptions(prepareSearch(graph, cfg), traderId, cfg);
+}
+
+function prepareSearch(graph: MatchGraph, cfg: MatchConfig) {
   const ownerOf = new Map(graph.nodes.map((n) => [n.id, n.ownerId]));
-  const owner = (id: string) => ownerOf.get(id)!;
-  const edges = buildEdges(graph, cfg);
-  const starts = graph.nodes
-    .filter((n) => n.ownerId === traderId)
-    .map((n) => n.id)
-    .sort(cmpStr);
+  const startsByTrader = new Map<string, string[]>();
+  for (const { id, ownerId } of graph.nodes) {
+    const starts = startsByTrader.get(ownerId) ?? [];
+    starts.push(id);
+    startsByTrader.set(ownerId, starts);
+  }
+  for (const starts of startsByTrader.values()) starts.sort(cmpStr);
+  return { edges: buildEdges(graph, cfg), owner: (id: string) => ownerOf.get(id)!,
+    startsByTrader, declined: graph.declinedSignatures };
+}
+
+function findPreparedOptions(search: ReturnType<typeof prepareSearch>, traderId: string, cfg: MatchConfig): SearchResult {
+  const { edges, owner, startsByTrader, declined } = search;
+  const starts = startsByTrader.get(traderId) ?? [];
   const budget = { left: cfg.searchBudget };
+  const found = new Map<string, Option>();
+  for (const id of starts) cyclesThrough(id, edges, owner, 2, declined, budget, found);
 
-  const search = (maxLen: number): Map<string, Option> => {
-    const found = new Map<string, Option>();
-    for (const s of starts) cyclesThrough(s, edges, owner, maxLen, budget, found);
-    return found;
-  };
-
-  let found = search(2);
-  if (found.size === 0 || cfg.alwaysIncludeLonger) {
-    if (cfg.maxCycleLength > 2) found = search(cfg.maxCycleLength);
+  if (cfg.maxCycleLength > 2 && (found.size === 0 || cfg.alwaysIncludeLonger)) {
+    for (const id of starts) cyclesThrough(id, edges, owner, cfg.maxCycleLength, declined, budget, found);
   }
   const sorted = [...found.values()].sort(compareOptions(traderId));
   return {
@@ -180,11 +188,12 @@ export function findOptionsForTrader(graph: MatchGraph, traderId: string, cfg: M
 
 /** Periodic/global pass: the union of every trader's ranked options, deduplicated by signature. */
 export function generateAllOptions(graph: MatchGraph, cfg: MatchConfig): { options: Option[]; searchTruncated: boolean } {
-  const traders = [...new Set(graph.nodes.map((n) => n.ownerId))].sort(cmpStr);
+  const search = prepareSearch(graph, cfg);
+  const traders = [...search.startsByTrader.keys()].sort(cmpStr);
   const all = new Map<string, Option>();
   let truncated = false;
   for (const t of traders) {
-    const r = findOptionsForTrader(graph, t, cfg);
+    const r = findPreparedOptions(search, t, cfg);
     truncated ||= r.searchTruncated;
     for (const o of r.options) all.set(o.signature, o);
   }

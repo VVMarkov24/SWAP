@@ -39,6 +39,8 @@ export type MatchGraph = {
   nodes: readonly MatchNode[];
   /** listingId -> ranked liked listing ids (best first). Edge A -> B means A's owner would take B's item. */
   likes: ReadonlyMap<string, readonly string[]>;
+  /** Cycles declined by a participant are ineligible for future proposals. */
+  declinedSignatures?: ReadonlySet<string>;
 };
 
 /** One hop of item flow: `giverId` hands listing `listingId` to `receiverId`, who gives `receiverListingId` onward. */
