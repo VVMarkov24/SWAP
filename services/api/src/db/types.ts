@@ -173,6 +173,8 @@ export interface NotificationsTable {
 }
 
 export interface Database {
+  custody_deliveries: { offer_id: string; version: number; state_json: string; updated_at: string };
+  custody_events: { event_id: string; offer_id: string; actor_id: string | null; type: string; request_json: string; created_at: string };
   traders: TradersTable;
   accounts: AccountsTable;
   account_identities: AccountIdentitiesTable;

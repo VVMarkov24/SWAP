@@ -9,6 +9,24 @@ const bool = z
 
 const int = (def: number, min = 0) => z.coerce.number().int().min(min).default(def);
 
+// There are deliberately no sample addresses, prices or carrier credentials here.
+export const custodyPilotSchema = z.object({
+  staffed: z.literal(true),
+  traderIds: z.array(z.string().uuid()).min(3).max(100),
+  version: z.string().trim().min(1).max(100),
+  custodian: z.string().trim().min(1).max(300),
+  operatingHours: z.string().trim().min(1).max(500),
+  feeCap: z.object({ amount: z.number().nonnegative(), currency: z.string().regex(/^[A-Z]{3}$/) }).strict(),
+  pickupOffices: z.array(z.object({ carrier: z.string().trim().min(1).max(80), officeId: z.string().trim().min(1).max(100), officeName: z.string().trim().min(1).max(200) }).strict()).min(1).max(500),
+  hubName: z.string().trim().min(1).max(200),
+  hubAddress: z.string().trim().min(1).max(500),
+  contact: z.string().trim().min(1).max(300),
+  fees: z.string().trim().min(1).max(2000),
+  returnProcedure: z.string().trim().min(1).max(4000),
+  intakeDeadlineHours: z.number().int().min(1).max(168),
+}).strict().refine((p) => new Set(p.pickupOffices.map((o) => `${o.carrier}:${o.officeId}`)).size === p.pickupOffices.length, "Pickup offices must be unique");
+export type CustodyPilot = z.infer<typeof custodyPilotSchema>;
+
 const envSchema = z.object({
   HOST: z.string().default("127.0.0.1"),
   PORT: int(8787, 0),
@@ -68,6 +86,7 @@ export type Config = {
   };
   rateLimit: { uploadsPerMin: number; submitPerMin: number; valuationReportsPerMin: number; authPerMin: number };
   adminTraderIds: string[];
+  custodyPilot?: CustodyPilot;
 };
 
 /** Parse env into a typed config. Throws a readable error on bad values. */
@@ -78,6 +97,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error(`Invalid environment:\n${lines.join("\n")}`);
   }
   const e = parsed.data;
+  const custodyPilot = env.SWAP_CUSTODY_PILOT?.trim()
+    ? custodyPilotSchema.parse(JSON.parse(env.SWAP_CUSTODY_PILOT)) : undefined;
+  if (custodyPilot && e.SWAP_ADMIN_TRADER_IDS.length === 0) throw new Error("SWAP_CUSTODY_PILOT requires configured SWAP_ADMIN_TRADER_IDS operators.");
   let verifier: Config["verifier"];
   if (e.VALUATION_PROVIDER === "verifier") {
     const apiKey = env.ANTHROPIC_API_KEY?.trim();
@@ -112,6 +134,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     matchIntervalMs: e.MATCH_INTERVAL_MS,
     offerTtlHours: e.OFFER_TTL_HOURS,
     adminTraderIds: e.SWAP_ADMIN_TRADER_IDS,
+    custodyPilot,
     upload: {
       maxPhotoBytes: e.MAX_PHOTO_BYTES,
       maxFrameBytes: e.MAX_FRAME_BYTES,

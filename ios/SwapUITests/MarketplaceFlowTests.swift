@@ -225,34 +225,100 @@ final class MarketplaceFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[String(itemName)].waitForExistence(timeout: 10), app.debugDescription)
     }
 
-    func testAcceptPreparedLoopAndSetMeetup() throws {
+    func testPreparedLoopReviewsDeliveryWithoutMeetupSetup() throws {
         let environment = ProcessInfo.processInfo.environment
-        guard let server = environment["SWAP_TEST_SERVER_URL"], environment["SWAP_TEST_PREPARED_LOOP"] == "1" else {
-            throw XCTSkip("Requires a saved marketplace session with a pending offer all peers accepted.")
+        guard let server = environment["SWAP_TEST_SERVER_URL"] ?? environment["TEST_RUNNER_SWAP_TEST_SERVER_URL"],
+              (environment["SWAP_TEST_PREPARED_LOOP"] ?? environment["TEST_RUNNER_SWAP_TEST_PREPARED_LOOP"]) == "1" else {
+            throw XCTSkip("Requires a saved marketplace session with a pending offer.")
         }
         let app = XCUIApplication()
         app.launchArguments = ["-swapServerURL", server, "-swapExperience", "marketplace"]
         app.launch()
-        let accept = app.buttons["Accept swap"]
-        XCTAssertTrue(accept.waitForExistence(timeout: 20), app.debugDescription)
-        for _ in 0..<3 where !accept.isHittable { app.swipeUp() }
-        XCTAssertTrue(accept.isHittable, app.debugDescription)
-        accept.tap()
-
-        let handover = app.buttons["Open handover"]
-        XCTAssertTrue(handover.waitForExistence(timeout: 20), app.debugDescription)
-        for _ in 0..<3 where !handover.isHittable { app.swipeUp() }
-        handover.tap()
-        let place = app.textFields["Meeting place"]
-        XCTAssertTrue(place.waitForExistence(timeout: 15), app.debugDescription)
-        place.tap()
-        place.typeText("Lazur station")
-        let save = app.buttons["Save handover"]
-        for _ in 0..<3 where !save.isHittable { app.swipeUp() }
-        XCTAssertTrue(save.isHittable, app.debugDescription)
-        save.tap()
-        XCTAssertTrue(app.staticTexts["Meetup details"].waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Lazur station"].exists)
-        XCTAssertTrue(app.staticTexts["Share with Yoana"].exists)
+        let name = app.textFields["marketplace-name"]
+        if name.waitForExistence(timeout: 5) {
+            name.tap()
+            name.typeText("Courier QA")
+            app.buttons["Join marketplace"].tap()
+        }
+        let review = app.buttons["Review delivery"]
+        XCTAssertTrue(review.waitForExistence(timeout: 20), app.debugDescription)
+        for _ in 0..<3 where !review.isHittable { app.swipeUp() }
+        XCTAssertTrue(review.isHittable, app.debugDescription)
+        review.tap()
+        XCTAssertTrue(app.staticTexts["Delivery"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.textFields["Meeting place"].exists)
+        XCTAssertFalse(app.buttons["Save handover"].exists)
+        XCTAssertFalse(app.segmentedControls.buttons["Meetup"].exists)
+        attachScreen(app, name: "Pair delivery unavailable")
     }
+
+    func testPreparedHubLoopAcceptsDeliveryTerms() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["SWAP_TEST_SERVER_URL"] ?? environment["TEST_RUNNER_SWAP_TEST_SERVER_URL"],
+              (environment["SWAP_TEST_HUB_LOOP"] ?? environment["TEST_RUNNER_SWAP_TEST_HUB_LOOP"]) == "1" else {
+            throw XCTSkip("Requires Nina's labelled synthetic custody-hub fixture.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-swapServerURL", server, "-swapExperience", "marketplace"]
+        app.launch()
+        let name = app.textFields["marketplace-name"]
+        if name.waitForExistence(timeout: 5) {
+            name.tap()
+            name.typeText("Courier Hub QA")
+            app.buttons["Join marketplace"].tap()
+        }
+        let review = app.buttons["Review delivery"]
+        XCTAssertTrue(review.waitForExistence(timeout: 20), app.debugDescription)
+        reveal(review, in: app)
+        review.tap()
+        XCTAssertTrue(app.staticTexts["Review your delivery"].waitForExistence(timeout: 15), app.debugDescription)
+        attachScreen(app, name: "Hub delivery review")
+        let fees = app.staticTexts["Delivery and return costs"]
+        reveal(fees, in: app)
+        XCTAssertTrue(fees.exists)
+        let office = app.buttons["delivery-pickup-office"]
+        reveal(office, in: app)
+        XCTAssertTrue(office.exists, app.debugDescription)
+        let fullName = app.textFields["delivery-contact-name"]
+        reveal(fullName, in: app)
+        fullName.tap()
+        fullName.typeText("Courier Hub QA")
+        app.buttons["delivery-keyboard-done"].tap()
+        let phone = app.textFields["delivery-phone"]
+        reveal(phone, in: app)
+        phone.tap()
+        phone.typeText("+359888123456")
+        let keyboardDone = app.buttons["delivery-keyboard-done"]
+        XCTAssertTrue(keyboardDone.waitForExistence(timeout: 5), app.debugDescription)
+        keyboardDone.tap()
+        let terms = app.switches["delivery-terms"]
+        reveal(terms, in: app)
+        terms.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(terms.value as? String, "1", app.debugDescription)
+        let accept = app.buttons["delivery-accept"]
+        reveal(accept, in: app)
+        XCTAssertTrue(accept.isEnabled, app.debugDescription)
+        attachScreen(app, name: "Hub delivery consent ready")
+        accept.tap()
+        let collecting = app.staticTexts["Getting the swap together"]
+        XCTAssertTrue(collecting.waitForExistence(timeout: 20), app.debugDescription)
+        for _ in 0..<10 where !collecting.isHittable { app.swipeDown() }
+        XCTAssertTrue(collecting.isHittable, app.debugDescription)
+        attachScreen(app, name: "Hub delivery collecting")
+        XCTAssertFalse(app.textFields["Meeting place"].exists)
+    }
+
+    private func attachScreen(_ app: XCUIApplication, name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<10 where !element.isHittable { app.swipeUp() }
+        XCTAssertTrue(element.isHittable, app.debugDescription)
+    }
+
 }

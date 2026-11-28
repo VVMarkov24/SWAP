@@ -16,6 +16,7 @@ import { ownerView, mediaView } from "../services/listing-views";
 import { listNotifications, markRead } from "../services/notifications";
 import { createValuationReport, listValuationReports } from "../services/valuation-reports";
 import { acceptOffer, cancelConfirmedOffer, confirmReceived, declineOffer, getOfferForTrader, listOffersForTrader, setHandover } from "../services/offers";
+import { acknowledgeDelivery, consentToDelivery, deliveryConsentSchema, deliveryEvent, deliveryEventSchema, operatorDelivery, reportDeliveryProblem } from "../services/delivery";
 import { refreshMarketplace, runForTrader } from "../services/matching";
 import { authenticate, createTrader, renameTrader, toPublicTrader, type TraderRow } from "../services/traders";
 import { installErrorHandler, parse } from "./errors";
@@ -163,6 +164,25 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       return { created: created.length, items: await listOffersForTrader(ctx, me(req), "open") };
     });
     api.get("/offers/:id", async (req) => getOfferForTrader(ctx, me(req), idOf(req)));
+    api.put("/offers/:id/delivery/consent", async (req) => {
+      await consentToDelivery(ctx, me(req), idOf(req), parse(deliveryConsentSchema, req.body));
+      return getOfferForTrader(ctx, me(req), idOf(req));
+    });
+    api.post("/offers/:id/delivery/acknowledge", async (req) => {
+      parse(z.object({}).strict(), req.body ?? {});
+      await acknowledgeDelivery(ctx, me(req), idOf(req));
+      return getOfferForTrader(ctx, me(req), idOf(req));
+    });
+    api.post("/offers/:id/delivery/problem", async (req) => {
+      const { message } = parse(z.object({ message: z.string().trim().min(1).max(2000) }).strict(), req.body);
+      await reportDeliveryProblem(ctx, me(req), idOf(req), message);
+      return getOfferForTrader(ctx, me(req), idOf(req));
+    });
+    api.get("/admin/offers/:id/delivery", async (req) => operatorDelivery(ctx, me(req), idOf(req)));
+    api.post("/admin/offers/:id/delivery/events", async (req) => {
+      await deliveryEvent(ctx, me(req), idOf(req), parse(deliveryEventSchema, req.body));
+      return operatorDelivery(ctx, me(req), idOf(req));
+    });
     api.post("/offers/:id/accept", async (req) => { await acceptOffer(ctx, me(req), idOf(req)); return getOfferForTrader(ctx, me(req), idOf(req)); });
     api.post("/offers/:id/decline", async (req) => {
       const id = idOf(req);

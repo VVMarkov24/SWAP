@@ -205,6 +205,15 @@ final class MarketplaceStore {
     func setHandover(offerID: String, input: MarketplaceHandoverInput) async throws {
         try await changeOffer { try await client.setHandover(offerID: offerID, input: input) }
     }
+    func consentToDelivery(offerID: String, input: MarketplaceDeliveryConsent) async throws {
+        try await changeOffer { try await client.consentToDelivery(offerID: offerID, input: input) }
+    }
+    func acknowledgeDelivery(offerID: String) async throws {
+        try await changeOffer { try await client.acknowledgeDelivery(offerID: offerID) }
+    }
+    func reportDeliveryProblem(offerID: String, message: String) async throws {
+        try await changeOffer { try await client.reportDeliveryProblem(offerID: offerID, message: message) }
+    }
     func confirmReceived(offerID: String, code: String) async throws {
         try await changeOffer { try await client.confirmReceived(offerID: offerID, code: code) }
     }

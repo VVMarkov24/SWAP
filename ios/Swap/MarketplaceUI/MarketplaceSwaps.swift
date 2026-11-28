@@ -28,6 +28,10 @@ struct MarketplaceSwaps: View {
                 MarketCard {
                     Text(offer.you.receives.title).font(.rounded(18, .heavy))
                     Text(historyStatus(offer.status)).foregroundStyle(Color.stone)
+                    if offer.delivery?.mode == "custody_hub" {
+                        Button("Delivery details") { navigation.offerID = offer.id }
+                            .buttonStyle(.chunkySecondary)
+                    }
                 }
             }
         }
@@ -71,7 +75,7 @@ struct MarketplaceOfferCard: View {
                 .id(offer.id)
                 SwapTicket(
                     proposal: presentation.proposal, stations: presentation.stations,
-                    onAccept: { navigation.run { try await store.acceptOffer(id: offer.id) } },
+                    onAccept: openDelivery,
                     onDecline: { confirmsDecline = true },
                     onOpen: {
                         if offer.status == "completed" {
@@ -80,9 +84,15 @@ struct MarketplaceOfferCard: View {
                             navigation.tab = .swaps
                             navigation.offerID = offer.id
                         }
-                    }
+                    },
+                    acceptTitle: "Review delivery",
+                    acceptMessage: "Review the delivery costs and return terms before accepting.",
+                    openTitle: offer.delivery?.mode == "legacy" ? "Open handover" : "Track delivery"
                 )
                 .disabled(navigation.busy)
+                if offer.status == "open", offer.you.decision == "accepted" {
+                    Button("Delivery details", action: openDelivery).buttonStyle(.chunkySecondary)
+                }
             }
             .overlay(alignment: .top) {
                 if burst > 0 { ShapeBurst(trigger: burst).allowsHitTesting(false).accessibilityHidden(true) }
@@ -100,10 +110,15 @@ struct MarketplaceOfferCard: View {
         }
     }
 
+    private func openDelivery() {
+        navigation.tab = .swaps
+        navigation.offerID = offer.id
+    }
+
     private var headline: String {
         switch offer.status {
         case "completed": "Swapped."
-        case "handover": offer.handover?.method == "delivery" ? "Time to deliver" : "Time to meet"
+        case "handover": offer.delivery?.mode == "legacy" && offer.handover?.method == "meetup" ? "Time to meet" : "Your delivery"
         case "confirmed": "Everyone’s in"
         default: offer.you.decision == "accepted" ? "Waiting on the loop" : "Your loop is ready"
         }
@@ -111,11 +126,14 @@ struct MarketplaceOfferCard: View {
 
     private var subtitle: String {
         switch offer.status {
-        case "completed": "Everyone confirmed receipt."
+        case "completed": "Everyone received their item."
         case "handover":
-            if let place = offer.handover?.details?.place { "Everyone accepted. Meet at \(place)." }
-            else { "Everyone accepted. Open handover for the details." }
-        case "confirmed": "Everyone accepted. Choose how to hand over the items."
+            if offer.delivery?.mode == "legacy", let place = offer.handover?.details?.place {
+                "Everyone accepted. Meet at \(place)."
+            } else {
+                "Follow your parcel and see what happens next."
+            }
+        case "confirmed": "Everyone accepted. Open delivery for your next step."
         default: "\(offer.size) people, one item each, one yes from all."
         }
     }
@@ -162,67 +180,62 @@ struct MarketplaceHandoverScreen: View {
     @Environment(MarketplaceStore.self) private var store
     @Environment(MarketplaceNavigation.self) private var navigation
     @Environment(\.dismiss) private var dismiss
-    @State private var method = "meetup"
-    @State private var place = ""
-    @State private var time = Date.now.addingTimeInterval(3_600)
-    @State private var carrier = ""
-    @State private var note = ""
     @State private var code = ""
     @State private var verifyCancel = false
     let id: String
 
     var body: some View {
-        MarketPage(title: "Handover") {
-            if let offer = store.offers.first(where: { $0.id == id }) {
-                if offer.status == "confirmed" { plan }
-                if offer.status == "handover" { instructions(offer) }
-                if offer.status == "completed" {
-                    MarketCard {
-                        MarketHeading(title: "Swapped.")
-                        Text("Everyone confirmed receipt.").foregroundStyle(Color.stone)
-                    }
-                }
-                if ["confirmed", "handover"].contains(offer.status), !offer.participants.contains(where: \.received) {
-                    Button("Cancel swap") { verifyCancel = true }.buttonStyle(.chunkySecondary)
-                        .confirmationDialog("Cancel this swap?", isPresented: $verifyCancel, titleVisibility: .visible) {
-                            Button("Cancel swap", role: .destructive) {
-                                navigation.run { try await store.cancelOffer(id: id); dismiss() }
-                            }
+        NavigationStack {
+            MarketPage(title: "Delivery") {
+                if let offer = store.offers.first(where: { $0.id == id }) {
+                    if offer.delivery?.mode == "legacy" || (offer.delivery == nil && offer.handover?.method != nil) {
+                        instructions(offer)
+                    } else if let delivery = offer.delivery, delivery.mode == "custody_hub" {
+                        MarketplaceHubDelivery(offer: offer, delivery: delivery)
+                            .id(delivery.terms?.version)
+                    } else {
+                        MarketCard {
+                            Label("Delivery is being prepared", systemImage: "shippingbox")
+                                .font(.rounded(22, .heavy, relativeTo: .title2))
+                                .accessibilityAddTraits(.isHeader)
+                            Text(offer.size == 2
+                                ? "Courier delivery for two-person swaps is not available yet. Check back here before sending your item."
+                                : "Delivery through the SWAP hub is not available for this group yet.")
+                                .foregroundStyle(Color.stone)
+                            Text("Keep your item with you until SWAP provides confirmed shipping instructions.")
+                                .font(.subheadline.weight(.semibold))
                         }
+                    }
+                    if offer.status == "completed", offer.delivery?.mode != "custody_hub" {
+                        MarketCard {
+                            MarketHeading(title: "Swapped.")
+                            Text("Everyone received their item.").foregroundStyle(Color.stone)
+                        }
+                    }
+                    if canCancel(offer) {
+                        Button("Cancel swap") { verifyCancel = true }.buttonStyle(.chunkySecondary)
+                            .confirmationDialog("Cancel this swap?", isPresented: $verifyCancel, titleVisibility: .visible) {
+                                Button("Cancel swap", role: .destructive) {
+                                    navigation.run { try await store.cancelOffer(id: id); dismiss() }
+                                }
+                            } message: {
+                                Text("Your item will be released for other offers.")
+                            }
+                    }
+                } else {
+                    MarketCard { Text("This offer is no longer available.") }
                 }
-            } else {
-                MarketCard { Text("This offer is no longer available.") }
+                Button("Done") { dismiss() }.buttonStyle(.chunkySecondary)
             }
-            Button("Done") { dismiss() }.buttonStyle(.chunkySecondary)
+            .refreshable { try? await store.refresh() }
+            .toolbar(.hidden, for: .navigationBar)
         }
-        .refreshable { try? await store.refresh() }
     }
 
-    private var plan: some View {
-        MarketCard {
-            MarketHeading(title: "Choose how to hand over")
-            Picker("Method", selection: $method) {
-                Text("Meetup").tag("meetup")
-                Text("Delivery").tag("delivery")
-            }
-            .pickerStyle(.segmented)
-            if method == "meetup" {
-                TextField("Meeting place", text: $place).marketField()
-                DatePicker("Time", selection: $time, in: Date.now...)
-            } else {
-                Text("Arrange delivery with the other traders, then share confirmation codes.").foregroundStyle(Color.stone)
-                TextField("Carrier (optional)", text: $carrier).marketField()
-                TextField("Note (optional)", text: $note).marketField()
-            }
-            Button("Save handover") {
-                let input = method == "meetup"
-                    ? MarketplaceHandoverInput(method: method, place: place, at: ISO8601DateFormatter().string(from: time))
-                    : MarketplaceHandoverInput(method: method, carrier: nonempty(carrier), note: nonempty(note))
-                navigation.run { try await store.setHandover(offerID: id, input: input) }
-            }
-            .buttonStyle(.chunky)
-            .disabled(navigation.busy || (method == "meetup" && (place.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 || place.count > 200)))
-        }
+    private func canCancel(_ offer: MarketplaceOffer) -> Bool {
+        guard ["confirmed", "handover"].contains(offer.status), !offer.participants.contains(where: \.received) else { return false }
+        if let delivery = offer.delivery { return delivery.canCancel }
+        return offer.handover?.method != nil
     }
 
     @ViewBuilder
@@ -264,6 +277,323 @@ struct MarketplaceHandoverScreen: View {
                     .disabled(code.count != 4 || navigation.busy)
                 }
             }
+        }
+    }
+}
+
+private struct MarketplaceHubDelivery: View {
+    @Environment(MarketplaceStore.self) private var store
+    @Environment(MarketplaceNavigation.self) private var navigation
+    @State private var selectedOffice = 0
+    @State private var problem = ""
+    @State private var reportingProblem = false
+    @State private var contactName = ""
+    @State private var phone = ""
+    @State private var agreesToTerms = false
+    @FocusState private var focusedField: Field?
+    private enum Field: Hashable { case name, phone, problem }
+    let offer: MarketplaceOffer
+    let delivery: MarketplaceDelivery
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            MarketCard {
+                Label(phaseTitle, systemImage: phaseSymbol)
+                    .font(.rounded(22, .heavy, relativeTo: .title2))
+                    .accessibilityAddTraits(.isHeader)
+                Text(phaseMessage).foregroundStyle(Color.stone)
+                if !delivery.available, offer.status != "completed" {
+                    Label("Shipping is paused. Contact the hub before sending your item.", systemImage: "pause.circle")
+                        .font(.subheadline.weight(.semibold))
+                }
+                if let issue = delivery.issueReason {
+                    Label(issue, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(Color.clay)
+                }
+                if let raw = delivery.intakeDeadlineAt, let date = marketDate(raw) {
+                    Text("Arrive at hub by \(date.formatted(.dateTime.day().month().hour().minute()))")
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+            if let terms = delivery.terms {
+                termsCard(terms)
+                if offer.status == "open", delivery.available, offer.you.decision != "accepted" {
+                    if delivery.you?.consented == true {
+                        MarketCard {
+                            MarketHeading(title: "Delivery agreed")
+                            Text("Your delivery details are saved. Accept the swap to join the loop.").foregroundStyle(Color.stone)
+                            Button("Accept swap") { navigation.run { try await store.acceptOffer(id: offer.id) } }
+                                .buttonStyle(.chunky)
+                                .disabled(navigation.busy)
+                        }
+                    } else {
+                        consentForm(terms)
+                    }
+                }
+                if let office = delivery.you?.pickupOffice {
+                    MarketCard {
+                        MarketHeading(title: "Your pickup office")
+                        Text("\(office.carrier.capitalized) · \(office.officeName)")
+                        Text("Office \(office.officeId)").font(.footnote).foregroundStyle(Color.stone)
+                    }
+                }
+                if let parcel = delivery.you?.giveParcel {
+                    parcelCard(parcel, title: "The item you give")
+                }
+                if let parcel = delivery.you?.receiveParcel {
+                    parcelCard(parcel, title: "The item you receive")
+                }
+                if delivery.you?.canAcknowledge == true {
+                    MarketCard {
+                        MarketHeading(title: "Check your item")
+                        Text("Confirm once you have received the item and checked that its condition matches the listing. Report a problem below if something is wrong.")
+                            .foregroundStyle(Color.stone)
+                        Button("Confirm received") {
+                            navigation.run { try await store.acknowledgeDelivery(offerID: offer.id) }
+                        }
+                        .buttonStyle(.chunky)
+                        .disabled(navigation.busy)
+                        .accessibilityIdentifier("delivery-confirm-received")
+                    }
+                } else if delivery.you?.receiptAcknowledged == true {
+                    Label("You confirmed receipt", systemImage: "checkmark.circle.fill")
+                        .font(.body.weight(.semibold))
+                }
+                MarketCard {
+                    MarketHeading(title: "Need help with delivery?")
+                    Text("Contact the hub before sending an item or collecting a parcel if something is wrong.")
+                        .foregroundStyle(Color.stone)
+                    Text(terms.contact).font(.body.weight(.semibold)).textSelection(.enabled)
+                    if ["collecting", "released", "returning", "exception", "completed"].contains(delivery.phase ?? "") {
+                        if reportingProblem {
+                            Text(delivery.phase == "completed"
+                                ? "The hub will review your report and contact you about the issue."
+                                : "Reporting a problem pauses further parcel releases while the hub handles the issue.")
+                                .font(.footnote).foregroundStyle(Color.stone)
+                            TextField("Describe the delivery problem", text: $problem, axis: .vertical)
+                                .lineLimit(3...6).marketField()
+                                .focused($focusedField, equals: .problem)
+                            Button("Send problem report") {
+                                navigation.run {
+                                    try await store.reportDeliveryProblem(offerID: offer.id, message: trimmed(problem))
+                                    reportingProblem = false
+                                    problem = ""
+                                }
+                            }
+                            .buttonStyle(.chunky)
+                            .disabled(navigation.busy || trimmed(problem).count < 5 || problem.count > 2000)
+                        } else {
+                            Button("Report a delivery problem") { reportingProblem = true }
+                                .buttonStyle(.chunkySecondary)
+                        }
+                    }
+                }
+            } else {
+                MarketCard {
+                    Text("The delivery terms are unavailable. Refresh before accepting or sending your item.")
+                    Button("Refresh delivery") { navigation.run { try await store.refresh() } }
+                        .buttonStyle(.chunkySecondary)
+                        .disabled(navigation.busy)
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done typing") { focusedField = nil }
+                    .accessibilityIdentifier("delivery-keyboard-done")
+            }
+        }
+    }
+
+    private func termsCard(_ terms: MarketplaceDeliveryTerms) -> some View {
+        MarketCard {
+            MarketHeading(title: "Through \(terms.hubName)")
+            Text("The hub checks every item. Parcels are released when every item in this swap has passed inspection.")
+                .foregroundStyle(Color.stone)
+            Text(terms.hubAddress).textSelection(.enabled)
+            Text("Managed by \(terms.custodian)").font(.subheadline.weight(.semibold))
+            Text(terms.operatingHours).font(.footnote).foregroundStyle(Color.stone)
+            Divider()
+            Text("Delivery and return costs").font(.body.weight(.semibold))
+            Text(terms.fees).fixedSize(horizontal: false, vertical: true)
+            Text("Your maximum delivery and return cost is \(terms.feeCap.amount.formatted(.currency(code: terms.feeCap.currency))).")
+                .font(.subheadline.weight(.semibold))
+            Text("If the swap cannot go ahead").font(.body.weight(.semibold))
+            Text(terms.returnProcedure).foregroundStyle(Color.stone).fixedSize(horizontal: false, vertical: true)
+            if delivery.intakeDeadlineAt == nil {
+                Text("After everyone accepts, items must reach the hub within \(terms.intakeDeadlineHours) hours.")
+                    .font(.footnote).foregroundStyle(Color.stone)
+            }
+        }
+    }
+
+    private func consentForm(_ terms: MarketplaceDeliveryTerms) -> some View {
+        MarketCard {
+            MarketHeading(title: "Where will you collect?")
+            Text("Choose a staffed courier office. The hub uses these details to send your item to you.")
+                .foregroundStyle(Color.stone)
+            if terms.pickupOffices.isEmpty {
+                Text("Pickup offices are unavailable. Refresh before accepting.").foregroundStyle(Color.stone)
+            } else {
+                Picker("Pickup office", selection: $selectedOffice) {
+                    ForEach(terms.pickupOffices.indices, id: \.self) { index in
+                        let office = terms.pickupOffices[index]
+                        Text("\(office.officeName) · \(office.carrier.capitalized)").tag(index)
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("delivery-pickup-office")
+                .tint(Color.ink)
+                .frame(minHeight: 44)
+            }
+            deliveryField("Your full name", text: $contactName, identifier: "delivery-contact-name", field: .name)
+                .textContentType(.name)
+            deliveryField("Mobile number", text: $phone, identifier: "delivery-phone", field: .phone)
+                .textContentType(.telephoneNumber)
+                .keyboardType(.phonePad)
+            Text("Your contact details are shared with the hub for delivery.")
+                .font(.footnote).foregroundStyle(Color.stone)
+            Toggle("I agree to these delivery costs, the deadline and return terms.", isOn: $agreesToTerms)
+                .accessibilityIdentifier("delivery-terms")
+                .tint(Color.emerald)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Accept delivery and swap") {
+                let input = MarketplaceDeliveryConsent(
+                    termsVersion: terms.version,
+                    pickupOffice: terms.pickupOffices[selectedOffice],
+                    contactName: trimmed(contactName), phone: trimmed(phone)
+                )
+                navigation.run {
+                    try await store.consentToDelivery(offerID: offer.id, input: input)
+                    try await store.acceptOffer(id: offer.id)
+                }
+            }
+            .buttonStyle(.chunky)
+            .disabled(navigation.busy || !canConsent(terms))
+            .accessibilityIdentifier("delivery-accept")
+        }
+    }
+
+    private func deliveryField(_ title: String, text: Binding<String>, identifier: String, field: Field) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.subheadline.weight(.semibold))
+            TextField(title, text: text)
+                .marketField()
+                .accessibilityIdentifier(identifier)
+                .focused($focusedField, equals: field)
+                .submitLabel(.done)
+                .onSubmit { focusedField = nil }
+        }
+    }
+
+    private func canConsent(_ terms: MarketplaceDeliveryTerms) -> Bool {
+        agreesToTerms && terms.pickupOffices.indices.contains(selectedOffice)
+            && (2...150).contains(trimmed(contactName).count) && (6...40).contains(trimmed(phone).count)
+    }
+
+    private func trimmed(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func parcelCard(_ parcel: MarketplaceDeliveryParcel, title: String) -> some View {
+        MarketCard {
+            MarketHeading(title: title)
+            Label(parcelTitle(parcel.status), systemImage: parcelSymbol(parcel.status))
+                .font(.body.weight(.semibold))
+            Text(parcelMessage(parcel.status)).foregroundStyle(Color.stone)
+            if let tracking = parcel.trackingNumber {
+                Text("\(parcel.carrier?.capitalized ?? "Courier") · \(tracking)")
+                    .font(.subheadline.weight(.semibold)).textSelection(.enabled)
+            }
+            if let instructions = parcel.instructions {
+                Text(instructions).fixedSize(horizontal: false, vertical: true)
+            }
+            if let raw = parcel.updatedAt, let date = marketDate(raw) {
+                Text("Updated \(date.formatted(.dateTime.day().month().hour().minute()))")
+                    .font(.footnote).foregroundStyle(Color.stone)
+            }
+        }
+    }
+
+    private var phaseTitle: String {
+        switch delivery.phase {
+        case "awaiting_consent": "Review your delivery"
+        case "collecting": "Getting the swap together"
+        case "released": "Your swap is on its way"
+        case "returning": "Items are being returned"
+        case "returned": "Items returned"
+        case "completed": "Delivery complete"
+        case "exception": "Delivery needs attention"
+        default: "Delivery details"
+        }
+    }
+
+    private var phaseMessage: String {
+        switch delivery.phase {
+        case "awaiting_consent": "\(delivery.consentedCount) of \(offer.size) people agreed to delivery. Everyone must accept before anyone sends an item."
+        case "collecting": "Follow the hub’s instructions below. Every item must arrive and pass inspection before the swap leaves the hub."
+        case "released":
+            if delivery.you?.receiptAcknowledged == true {
+                "You confirmed receipt. The swap finishes when everyone confirms their item."
+            } else if delivery.you?.canAcknowledge == true {
+                "Your parcel was delivered. Check your item and confirm receipt below."
+            } else {
+                "All items passed the hub’s checks. Follow your parcel below for collection."
+            }
+        case "returning": "This swap cannot go ahead. Follow the return of your own item below."
+        case "returned": "The return process is complete. Check the parcel details below."
+        case "completed": "Every item has reached its recipient."
+        case "exception": "The hub is handling a delivery problem. Contact them using the details below."
+        default: delivery.reason ?? "Check the delivery details before sending your item."
+        }
+    }
+
+    private var phaseSymbol: String {
+        switch delivery.phase {
+        case "exception": "exclamationmark.circle"
+        case "completed", "returned": "checkmark.circle"
+        case "returning": "arrow.uturn.backward"
+        default: "shippingbox"
+        }
+    }
+
+    private func parcelTitle(_ status: String) -> String {
+        switch status {
+        case "awaiting_label": "Waiting for shipping instructions"
+        case "inbound": "Shipping arranged to the hub"
+        case "received": "At the hub"
+        case "passed": "Inspection passed"
+        case "outbound": "Shipping arranged to the recipient"
+        case "delivered": "Delivered"
+        case "return_pending": "Waiting for return instructions"
+        case "returning": "Return arranged"
+        case "returned": "Returned to its owner"
+        case "not_sent": "Kept by its owner"
+        default: "Delivery update"
+        }
+    }
+
+    private func parcelMessage(_ status: String) -> String {
+        switch status {
+        case "awaiting_label": "Keep the item with you until the hub provides your shipping instructions."
+        case "inbound": "Use the tracking number and shipping instructions below."
+        case "received": "The hub has recorded receipt and is checking the item."
+        case "passed": "The hub has checked this item. Release waits for every item in the swap."
+        case "outbound": "Use the tracking number below to follow this parcel."
+        case "delivered": "The hub recorded the courier’s delivery confirmation."
+        case "return_pending": "The hub is arranging to return this item to its original owner."
+        case "returning": "Follow the return using the tracking number below."
+        case "returned": "The hub recorded this item’s return to its owner."
+        case "not_sent": "This item did not enter the delivery process."
+        default: "Refresh for the latest shipping instructions."
+        }
+    }
+
+    private func parcelSymbol(_ status: String) -> String {
+        switch status {
+        case "passed", "delivered", "returned": "checkmark.circle"
+        case "return_pending", "returning": "arrow.uturn.backward"
+        case "received": "building.2"
+        default: "shippingbox"
         }
     }
 }
