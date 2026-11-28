@@ -116,6 +116,24 @@ final class SwapFlowTests: XCTestCase {
 
     // MARK: Flows
 
+    func testHomeGuidesFirstSwap() {
+        onboard(shots: false)
+
+        app.tabBars.buttons["Home"].tap()
+        wait(app.buttons["Offer an item"]).tap()
+        wait(app.buttons["Enter details without a photo"])
+
+        offerTechItem(shots: false)
+        app.tabBars.buttons["Home"].tap()
+        wait(app.buttons["Choose items"]).tap()
+        XCTAssertTrue(app.navigationBars["Wants"].waitForExistence(timeout: 10))
+
+        pick("skate", titlePrefix: "Street skateboard", shots: false)
+        app.tabBars.buttons["Home"].tap()
+        wait(app.buttons["Find my swap"]).tap()
+        wait(app.buttons["Accept swap"], 20)
+    }
+
     func testHappyPath() {
         onboard(shots: true)
         pick("skate", titlePrefix: "Street skateboard", shots: true)

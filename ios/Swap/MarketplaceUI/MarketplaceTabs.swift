@@ -131,50 +131,89 @@ struct MarketplaceHome: View {
                 noLoop
             }
             HStack(alignment: .top, spacing: 12) {
-                tile("You’d take", icon: "heart.fill", tone: .lilac, tab: .wants)
+                tile("Wants", icon: "heart.fill", tone: .lilac, tab: .wants)
                 tile("Discover", icon: "square.grid.2x2.fill", tone: .bone, tab: .discover)
             }
         }
         .refreshable { try? await store.refresh() }
     }
 
+    private var publishedListing: MarketplaceListing? {
+        store.myListings.first { $0.status == "published" }
+    }
+
+    private var approvalListing: MarketplaceListing? {
+        store.myListings.first { $0.status == "awaiting_owner_approval" }
+    }
+
+    private var checkingListing: MarketplaceListing? {
+        store.myListings.first { ["submitted", "valuating"].contains($0.status) }
+    }
+
+    private var unfinishedListing: MarketplaceListing? {
+        store.myListings.first { ["draft", "needs_more_info", "rejected"].contains($0.status) }
+    }
+
     private var noLoop: some View {
-        let item = store.myListings.first { $0.status == "published" }
-        return VStack(alignment: .leading, spacing: 16) {
-            Text("No loop yet")
-                .font(.rounded(38, .heavy, relativeTo: .largeTitle))
-                .accessibilityAddTraits(.isHeader)
-            Text(item.map { "Your \($0.title) is on the line. A loop opens when picks connect." } ?? "Offer an item and pick what you’d take.")
-                .foregroundStyle(Color.stone)
-            MarketCard {
-                MarketHeading(title: "Planned line")
-                LoopStubMap(
-                    mine: item.flatMap { presentItem(id: $0.id, owner: $0.owner.id, title: $0.title, category: $0.category) },
-                    suggestion: nil
-                )
-                .padding(.horizontal, -18)
-            }
-            MarketCard {
-                if item != nil {
-                    MarketHeading(title: "Find your next swap")
-                    Text("Add items you’d genuinely take. Offers appear when everyone’s picks connect.")
-                        .foregroundStyle(Color.stone)
-                    HStack {
-                        Button("Find my swap") {
-                            navigation.run { try await store.refreshOffers() }
-                        }
-                        .buttonStyle(.chunkySecondary)
-                        Button("Pick items") { navigation.tab = .discover }.buttonStyle(.chunky)
+        VStack(alignment: .leading, spacing: 16) {
+            if let item = approvalListing {
+                nextStep(title: "Your estimate is ready", message: "Review the checks for \(item.title). You decide whether to publish it.", action: "Review estimate") {
+                    navigation.tab = .myItem
+                }
+            } else if let item = publishedListing {
+                if item.wants?.likes.isEmpty != false {
+                    nextStep(title: "Choose what you’d take", message: "Your \(item.title) is published. Open Wants to choose the items you’d accept in exchange.", action: "Choose items") {
+                        navigation.wantsListingID = item.id
+                        navigation.tab = .wants
                     }
-                    .disabled(navigation.busy)
-                } else if store.myListings.contains(where: { $0.status == "awaiting_owner_approval" }) {
-                    MarketHeading(title: "Your estimate is ready")
-                    Button("Review estimate") { navigation.tab = .myItem }.buttonStyle(.chunky)
                 } else {
-                    MarketHeading(title: "Put an item on the line")
-                    Button("My item") { navigation.tab = .myItem }.buttonStyle(.chunky)
+                    nextStep(title: "Ready to find a swap", message: "Your item and picks are ready. Check Swaps for offers and review one before accepting.", action: "Find my swap") {
+                        navigation.run { try await store.refreshOffers(); navigation.tab = .swaps }
+                    }
+                }
+                MarketCard {
+                    MarketHeading(title: "Your item")
+                    Text(item.title).font(.headline)
+                    Button("Review your picks") {
+                        navigation.wantsListingID = item.id
+                        navigation.tab = .wants
+                    }
+                    .buttonStyle(.chunkySecondary)
+                }
+            } else if let item = checkingListing {
+                nextStep(title: "We’re checking your item", message: "The photos and details for \(item.title) are being checked. You’ll review the estimate before it goes live.", action: "View item status") {
+                    navigation.tab = .myItem
+                }
+            } else if let item = unfinishedListing {
+                nextStep(title: item.status == "draft" ? "Finish your item" : "Your item needs attention", message: "Open My item to review \(item.title) and complete the details before publishing.", action: "Open My item") {
+                    navigation.tab = .myItem
+                }
+            } else {
+                nextStep(title: "Start your first swap", message: "Add something you’d like to give. Then choose the items you’d take in exchange.", action: "Offer an item") {
+                    navigation.tab = .myItem
                 }
             }
+            MarketCard {
+                MarketHeading(title: "Where to go")
+                Text("My item holds what you’re offering. Wants helps you choose and rank what you’d take. Swaps holds your offers and handover details.")
+                    .foregroundStyle(Color.stone)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func nextStep(title: String, message: String, action: String, perform: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title)
+                .font(.rounded(36, .heavy, relativeTo: .largeTitle))
+                .accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(message)
+                .foregroundStyle(Color.stone)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action, action: perform)
+                .buttonStyle(.chunky)
+                .disabled(navigation.busy)
         }
     }
 
