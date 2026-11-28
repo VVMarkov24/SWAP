@@ -103,7 +103,15 @@ Demo tip: open Wants and run a request or two about a minute before presenting, 
 
 ## How to run
 
-The runner is a small macOS executable (not part of the app target or this repo yet). It compiles `ios/Packages/SwapCore/Sources`
-into a dylib, then compiles `ios/Swap/Intelligence` plus a `main.swift` that calls `IntelligenceEvals.runFixtureCases()` and
-`IntelligenceEvals.wantsTable(items:live:cases:)`, built with `-D DEBUG`. The same binary built with
-`-target arm64-apple-ios26.0-simulator` runs inside the simulator via `xcrun simctl spawn "iPhone 18 Pro" <binary>`.
+Run the fixtures with Xcode 26 or later:
+
+```sh
+make eval-ai                                       # macOS, no model calls
+./scripts/eval-ai.sh --simulator <booted-device-UDID> # same fixtures on iOS
+./scripts/eval-ai.sh --live                         # fixtures, then live Wants prompts
+```
+
+Get the device UDID from `xcrun simctl list devices booted`. You can combine `--live` with
+`--simulator <booted-device-UDID>`. The runner exits nonzero if a fixture fails or a live run
+observes no on-device picks. Live output labels each prompt's source so basic fallback appears
+in the results and reports hit@3 and recall@5 across both prompt sets.
