@@ -91,9 +91,11 @@ Want to see the 5-person loop right away? Follow the **[2-minute demo script](do
 
 ## Marketplace backend
 
-The iOS app’s **Join a marketplace** flow connects to the shared API. In marketplace mode, **My item** handles media, verification, valuation review and owner approval. **Discover**, **Wants**, **Swaps**, and the Loop Line **Home** screen use server state.
+The iOS app’s **Join a marketplace** flow connects to the shared API. In marketplace mode, **My item** handles media, verification, valuation review and owner approval. **Wants**, **Swaps**, and the Loop Line **Home** screen use server state. Wants is the place to find items.
 
-In **Wants**, describe what you’d take and tap **Suggest items**. SWAP uses the items already loaded in Discover. Add any suggestions you’d accept, then tap **Save wants** to update your offer’s picks.
+In **Wants**, describe what you’d take or tap an example search, then choose **Suggest items**. Only matching published items appear. **Search more items** loads another page and repeats the search. Add any suggestions you’d accept, then tap **Save wants** to update your offer’s picks.
+
+**Mystery gift** reveals an eligible item at a similar estimated value to your published offer. Review it before adding and saving it. Open any item’s details to see its estimate or use **Report estimate** to send a reason and optional suggested value for review.
 
 ```bash
 pnpm -C services install
