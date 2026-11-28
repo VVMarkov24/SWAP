@@ -51,8 +51,8 @@ The basic `web_search_20250305` / `web_fetch_20250910` tools are used on purpose
 
 - Seller text and web pages are untrusted data: seller fields go to the model as escaped JSON in `<seller_submission>` (cannot close the tag); `ownerId`/`listingId` are never sent; injection patterns are flagged and cap confidence at medium. Seller free text cannot reach the valuation arithmetic.
 - Never invents a price or source: offers whose URL, quote or number can't be checked against tool results are dropped; no reference price -> `needs_more_info`. Every number in `reasoning` comes from code; it always says the estimate is not a guarantee.
-- Declared defects are always kept in `detectedDefects` (a model can't erase them) and lower the value.
-- Budgets fail closed (unknown model price -> config error); failed calls are recorded as exposure at worst case. Per-call timeouts + overall deadline + caller `AbortSignal`. Kill switch `VERIFIER_DISABLED=1`.
+- Seller-declared defects remain in `detectedDefects`. Only a matching normalized full description merges with a visual observation, and the more severe assessment is kept. Similar words alone do not remove a separate disclosure.
+- Budgets fail closed (unknown model price -> config error). Worst-case costs are reserved before provider calls, including concurrent requests. Failed attempted calls are recorded as worst-case exposure; the provider client does not hide retries from that budget. Per-call timeouts + overall deadline + caller `AbortSignal`. Kill switch `VERIFIER_DISABLED=1`.
 - Media: local paths must resolve inside `VERIFIER_MEDIA_ROOT`; https only from allow-listed hosts, no redirects, 20 MB cap, decompression-bomb pixel limit.
 - Cache: identical submission + image hashes for 6 h; the key includes `ownerId`, so nothing crosses tenants. Logs carry hashed ids, counts, cost and timings only (no seller text, URLs or model text).
 
@@ -60,10 +60,16 @@ The basic `web_search_20250305` / `web_fetch_20250910` tools are used on purpose
 
 Install FFmpeg on the server or set `VERIFIER_FFMPEG_PATH` to its executable. The verifier samples MP4, MOV and WebM files within the configured media root. It extracts up to four frames per video and six across the listing, with a 180-second video limit by default. When FFmpeg is unavailable, linked `video_frame` uploads can supply evidence. The valuation states when it relied on those client-provided frames.
 
+The optional local decoder test uses the same installed binary through `VERIFIER_TEST_FFMPEG_PATH`:
+
+```sh
+VERIFIER_TEST_FFMPEG_PATH="$(command -v ffmpeg)" pnpm -C services --filter @swap/verifier test -- test/video.test.ts
+```
+
 ## Limitations / TODO
 
-- No live run yet (no API key): fixtures are hand-authored in the API response shape. First live run must confirm response shapes and the cost estimate; then build the model/effort eval matrix (e.g. Haiku 5.5 for the price pass).
+- No live run is represented by the offline replay suite. Its model responses are hand-authored in the API response shape. Live API response handling, pricing, and output quality remain unverified.
 - Ledger and cache are in-memory; multi-instance needs shared storage.
 - No FX feed: only EUR and BGN (fixed 1.95583) convert; other currencies are dropped.
 - Templates (reasoning, questions) are English only; model-written questions follow the seller's locale.
-- Pending: Swift keyframe helper, refusal fallbacks (`fallbacks` param; refusals fail closed to manual review instead), streaming, persisted cost records, fuller eval set (unknown-brand photos, extreme-age listing end to end, pause_turn continuation, BGN offers, tool error blocks).
+- Pending: Swift keyframe helper, refusal fallback configuration (refusals currently fail closed to manual review), streaming, persisted cost records, and broader end-to-end eval coverage. Offline fixtures cover paused search turns, provider tool errors, and grounded EUR/BGN price evidence; they do not establish live-provider behavior.

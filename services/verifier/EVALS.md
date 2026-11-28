@@ -4,7 +4,19 @@ Run: `pnpm -C services --filter @swap/verifier test` (offline, no key, no spend)
 
 Model responses are **hand-authored in the Messages API response shape** (`test/helpers.ts`), not captured from live runs: no API key was available. A replay client returns them per call purpose and fails the test on any unrecorded call. Placeholder images are rendered locally with sharp from SVG at test time.
 
-## Result (2026-11-28): 19/19 pass (12 pipeline fixtures, 2 factory, 5 unit groups)
+## Coverage
+
+The original 2026-11-28 run below passed 19/19 tests. The suite now also exercises concurrent
+budget reservations, paused search turns and their incomplete/error outcomes, exact listing identity,
+explicit price-and-currency evidence, and preservation of distinct seller-disclosed defects. These are
+offline replay tests, not live provider checks. Do not use the original 19/19 total as the current suite
+count. Run the command above for the installed revision's result.
+
+To run the local video-decoding test with FFmpeg installed:
+
+```sh
+VERIFIER_TEST_FFMPEG_PATH="$(command -v ffmpeg)" pnpm -C services --filter @swap/verifier test -- test/video.test.ts
+```
 
 | # | Case | Asserts |
 |---|---|---|
@@ -23,4 +35,6 @@ Model responses are **hand-authored in the Messages API response shape** (`test/
 | F | Factory | no key -> mock ("no AI was used"); key -> claude; unknown model price throws; kill switch makes no call |
 | U | Units | EU/EN price parsing; depreciation monotonic, never above new, floor at extreme age; age parsing; injection detector false positives; negation flip caught |
 
-Not yet covered (TODO): live-model comparison, pause_turn continuation, tool error blocks, BGN-priced offers, unknown/low-confidence identification end to end, outlier pair rule.
+Not verified: live-model response shapes, live quality, and live cost. Responses in the replay suite are
+hand-authored fixtures. Keep broader cases such as unknown/low-confidence identification end to end
+and outlier-pair behavior on the follow-up list unless a named replay test covers them.
