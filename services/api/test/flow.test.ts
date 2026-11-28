@@ -89,6 +89,42 @@ describe("HTTP: listing lifecycle and authz", () => {
     await app.close();
   });
 
+  it("limits anonymous signups by IP and uploads and submissions per trader", async () => {
+    const limited = await makeCtx({ env: {
+      RATE_LIMIT_AUTH_PER_MIN: "1", RATE_LIMIT_UPLOADS_PER_MIN: "1", RATE_LIMIT_SUBMIT_PER_MIN: "1",
+    } });
+    let now = new Date("2026-11-28T12:00:00Z");
+    limited.clock = () => now;
+    const app = await buildApp(limited);
+    try {
+      const auth = (remoteAddress: string) => app.inject({ method: "POST", url: "/auth/device", remoteAddress });
+      const a = await auth("127.0.0.1");
+      const blocked = await auth("127.0.0.1");
+      expect(blocked.statusCode).toBe(429);
+      expect(blocked.headers["retry-after"]).toBe("60");
+      expect(blocked.json().error.code).toBe("rate_limited");
+      const b = await auth("127.0.0.2");
+      expect(b.statusCode).toBe(201);
+      const upload = multipartBody({}, { name: "photo.png", type: "image/png", data: PNG });
+      for (const { token } of [a.json(), b.json()] as { token: string }[]) {
+        const headers = { authorization: `Bearer ${token}` };
+        const listing = await app.inject({ method: "POST", url: "/listings", headers, payload: { title: "Desk lamp" } });
+        const { id } = listing.json();
+        const add = () => app.inject({ method: "POST", url: `/listings/${id}/media`, headers: { ...headers, ...upload.headers }, payload: upload.payload });
+        const submit = () => app.inject({ method: "POST", url: `/listings/${id}/submit`, headers });
+        expect((await add()).statusCode).toBe(201);
+        expect((await add()).statusCode).toBe(429);
+        expect((await submit()).statusCode).toBe(202);
+        expect((await submit()).statusCode).toBe(429);
+      }
+      now = new Date("2026-11-28T12:01:00Z");
+      expect((await auth("127.0.0.1")).statusCode).toBe(201);
+    } finally {
+      await app.close();
+      await limited.db.destroy();
+    }
+  });
+
   it("requires both written details and video before queueing live verification", async () => {
     const live = await makeCtx({
       env: { VALUATION_PROVIDER: "verifier", ANTHROPIC_API_KEY: "test-key" },

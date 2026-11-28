@@ -17,6 +17,7 @@ import { acceptOffer, cancelConfirmedOffer, confirmReceived, declineOffer, getOf
 import { refreshMarketplace, runForTrader } from "../services/matching";
 import { authenticate, createTrader, renameTrader, toPublicTrader, type TraderRow } from "../services/traders";
 import { installErrorHandler, parse } from "./errors";
+import { limitPerMinute } from "./rate-limit";
 import { allowedTypes, inferKind, maxBytes, removeStored, storeFile, type MediaKind } from "./upload";
 
 declare module "fastify" {
@@ -39,9 +40,13 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   installErrorHandler(app);
   await app.register(multipart, { limits: { fileSize: ctx.config.upload.maxVideoBytes, files: 1, fields: 10, parts: 12 } });
 
+  const limitAuth = limitPerMinute(ctx.config.rateLimit.authPerMin, ctx.clock);
+  const limitUploads = limitPerMinute(ctx.config.rateLimit.uploadsPerMin, ctx.clock);
+  const limitSubmissions = limitPerMinute(ctx.config.rateLimit.submitPerMin, ctx.clock);
+
   app.get("/health", async () => ({ status: "ok" }));
 
-  app.post("/auth/device", async (req, reply) => {
+  app.post("/auth/device", { onRequest: async (req) => limitAuth(req.ip) }, async (req, reply) => {
     const body = parse(deviceAuthSchema, req.body ?? {});
     const { trader, token } = await createTrader(ctx, { displayName: body.displayName });
     return reply.code(201).send({ trader: toPublicTrader(trader), token });
@@ -79,7 +84,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     api.get("/me/listings", async (req) => ({ items: await myListings(ctx, me(req)) }));
     api.get("/listings/:id", async (req) => viewListing(ctx, me(req), idOf(req)));
     api.patch("/listings/:id", async (req) => ownerView(ctx, await updateListing(ctx, me(req), idOf(req), parse(patchListingSchema, req.body))));
-    api.post("/listings/:id/submit", async (req, reply) => reply.code(202).send(await ownerView(ctx, await submitListing(ctx, me(req), idOf(req)))));
+    api.post("/listings/:id/submit", { onRequest: async (req) => limitSubmissions(me(req)) }, async (req, reply) => reply.code(202).send(await ownerView(ctx, await submitListing(ctx, me(req), idOf(req)))));
     api.post("/listings/:id/approve", async (req) =>
       ownerView(ctx, await approveListing(ctx, me(req), idOf(req), parse(approveSchema, req.body ?? {}))));
     api.post("/listings/:id/reject", async (req) => ownerView(ctx, await rejectEstimate(ctx, me(req), idOf(req))));
@@ -87,7 +92,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     api.get("/listings/:id/wants", async (req) => getWants(ctx, me(req), idOf(req)));
     api.put("/listings/:id/wants", async (req) => setWants(ctx, me(req), idOf(req), parse(wantsSchema, req.body)));
 
-    api.post("/listings/:id/media", async (req, reply) => {
+    api.post("/listings/:id/media", { onRequest: async (req) => limitUploads(me(req)) }, async (req, reply) => {
       const listingId = idOf(req);
       await getOwned(ctx, me(req), listingId);
       if (!req.isMultipart()) throw badRequest("multipart_required", "Send multipart/form-data with fields (kind, sourceVideoId, atSeconds) before the file.");

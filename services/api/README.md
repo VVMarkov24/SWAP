@@ -91,4 +91,4 @@ stateDiagram-v2
 
 ## Integration status
 
-The server uses device tokens and a pollable notification outbox. iOS API integration, push delivery, public deployment, and carrier booking are pending. The delivery method records a handover preference. Use meetup codes for the full handover demo.
+The server uses device tokens and a pollable notification outbox. Signups, uploads and valuation submissions have per-process limits configured in `.env.example`. iOS API integration, push delivery, public deployment, and carrier booking are pending. The delivery method records a handover preference. Use meetup codes for the full handover demo.
