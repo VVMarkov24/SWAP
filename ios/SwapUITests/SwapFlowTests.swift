@@ -204,7 +204,7 @@ final class SwapFlowTests: XCTestCase {
         pause(0.6)
 
         app.tabBars.buttons["Home"].tap()
-        app.buttons["Profile"].tap()
+        app.buttons["Profile and settings"].tap()
         pause(1.0)
         shot("21-profile")
     }
