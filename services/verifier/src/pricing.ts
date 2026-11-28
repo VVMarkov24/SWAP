@@ -31,7 +31,7 @@ export class UnknownModelPriceError extends Error {
 
 export function priceFor(model: string): ModelPrice {
   const p = PRICES[model];
-  if (!p) throw new UnknownModelPriceError(model);
+  if (!Object.hasOwn(PRICES, model) || !p) throw new UnknownModelPriceError(model);
   return p;
 }
 
