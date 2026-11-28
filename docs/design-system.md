@@ -11,7 +11,8 @@ Loop Line uses matte surfaces, bold rounded headings, and a green route that tra
 
 - **07B Chain Link:** two rounded links weave through each other. Use the [ink and green mark](assets/brand/logo-mark.svg) on light surfaces and the [cream and green mark](assets/brand/logo-mark-light.svg) on dark surfaces.
 - **Wordmark:** lowercase **swap** in the system rounded black weight. Keep the gap between the mark and wordmark tight, and center the mark against the body of the letters.
-- **App icon:** cream and bright green links on a dark ink tile. Use the [1024 px artwork](assets/brand/AppIcon-1024.png).
+- **App icon:** near-black and green links on an opaque white tile. Use the [1024 px artwork](assets/brand/AppIcon-1024.png).
+- **First launch:** show the official SWAP logo before revealing the intro label.
 - **SwiftUI:** the shared logo lives in [LogoMark.swift](../ios/Swap/DesignSystem/LogoMark.swift).
 
 ## Colour
