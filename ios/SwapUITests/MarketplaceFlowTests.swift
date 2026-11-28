@@ -1,8 +1,95 @@
 import XCTest
+import Foundation
 
 /// Run with a reachable local SWAP API and TEST_RUNNER_SWAP_TEST_SERVER_URL set.
 @MainActor
 final class MarketplaceFlowTests: XCTestCase {
+    func testSearchReportAndMysteryRequireAnExplicitPick() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["TEST_RUNNER_SWAP_TEST_SERVER_URL"] ?? environment["SWAP_TEST_SERVER_URL"] else {
+            throw XCTSkip("Requires Nina's loopback marketplace fixture server.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let displayName = "Demo Trader"
+        app.launchArguments = ["-swapServerURL", server, "-swapExperience", "marketplace"]
+        app.launch()
+
+        let name = app.textFields["marketplace-name"]
+        if name.waitForExistence(timeout: 5) {
+            name.tap()
+            name.typeText(displayName)
+            app.buttons["Join marketplace"].tap()
+        }
+
+        let wants = app.tabBars.buttons["Wants"]
+        XCTAssertTrue(wants.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.tabBars.buttons["Discover"].exists)
+        wants.tap()
+
+        // Browse a real published fixture before this trader has an offer.
+        let request = app.textFields["market-wants-request"]
+        XCTAssertTrue(request.waitForExistence(timeout: 10), app.debugDescription)
+        request.tap()
+        request.typeText("headphones")
+        app.buttons["Suggest items"].tap()
+        let headphonesRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "QA Headphones")).firstMatch
+        XCTAssertTrue(headphonesRow.waitForExistence(timeout: 20), app.debugDescription)
+        headphonesRow.tap()
+        XCTAssertTrue(app.staticTexts["Estimated 80–120 EUR"].waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["Report estimate"].tap()
+        let reason = app.textFields["estimate-report-reason"]
+        XCTAssertTrue(reason.waitForExistence(timeout: 10), app.debugDescription)
+        reason.tap()
+        reason.typeText("The estimate does not match comparable recent listings.")
+        let send = app.buttons["Send report"]
+        for _ in 0..<3 where !send.isHittable { app.swipeUp() }
+        send.tap()
+        XCTAssertTrue(app.staticTexts["Report sent"].waitForExistence(timeout: 15), app.debugDescription)
+        app.buttons["Done"].tap()
+        app.buttons["Close"].tap()
+
+        // The fixture server creates a published EUR 80–120 offer for this joined trader.
+        var offerURL = URL(string: server)!
+        offerURL.append(path: "qa/offer")
+        var offerRequest = URLRequest(url: offerURL)
+        offerRequest.httpMethod = "POST"
+        offerRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        offerRequest.httpBody = try JSONSerialization.data(withJSONObject: ["displayName": displayName])
+        let (offerData, offerResponse) = try await URLSession.shared.data(for: offerRequest)
+        XCTAssertEqual((offerResponse as? HTTPURLResponse)?.statusCode, 200, String(decoding: offerData, as: UTF8.self))
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(wants.waitForExistence(timeout: 20), app.debugDescription)
+        wants.tap()
+        let savedHeadphones = app.buttons["Add QA Headphones to picks"]
+        XCTAssertTrue(savedHeadphones.waitForExistence(timeout: 20), app.debugDescription)
+        savedHeadphones.tap()
+        let saveWants = app.buttons["Save wants"]
+        for _ in 0..<3 where !saveWants.isHittable { app.swipeUp() }
+        saveWants.tap()
+        XCTAssertTrue(saveWants.waitForNonExistence(timeout: 15), app.debugDescription)
+
+        let reveal = app.buttons["Reveal a mystery item"]
+        for _ in 0..<3 where !reveal.isHittable { app.swipeUp() }
+        XCTAssertTrue(reveal.waitForExistence(timeout: 10), app.debugDescription)
+        reveal.tap()
+        XCTAssertTrue(app.staticTexts["Your mystery item"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["QA Mystery Camera"].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Estimated 90–110 EUR"].exists, app.debugDescription)
+        let addMystery = app.buttons["Add to picks"]
+        XCTAssertTrue(addMystery.exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["In your picks"].exists)
+        addMystery.tap()
+        XCTAssertTrue(app.buttons["In your picks"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["Close"].tap()
+        let saveMystery = app.buttons["Save wants"]
+        for _ in 0..<3 where !saveMystery.isHittable { app.swipeUp() }
+        saveMystery.tap()
+        XCTAssertTrue(app.buttons["Change ranking for QA Mystery Camera"].waitForExistence(timeout: 15), app.debugDescription)
+    }
+
     func testWantsSuggestionsRequireSaving() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let server = environment["SWAP_TEST_SERVER_URL"],
