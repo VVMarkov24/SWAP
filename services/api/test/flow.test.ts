@@ -89,6 +89,36 @@ describe("HTTP: listing lifecycle and authz", () => {
     await app.close();
   });
 
+  it("requires both written details and video before queueing live verification", async () => {
+    const live = await makeCtx({
+      env: { VALUATION_PROVIDER: "verifier", ANTHROPIC_API_KEY: "test-key" },
+      provider: new MockValuationProvider(),
+    });
+    const a = await trader(live, "Ana");
+    const app = await buildApp(live);
+    const request = (method: "GET" | "POST" | "PATCH", url: string, payload?: string | Buffer | object, headers = {}) =>
+      app.inject({ method, url, payload, headers: { ...headers, authorization: `Bearer ${a.token}` } });
+    try {
+      const { id } = (await request("POST", "/listings", { title: "Camera lens" })).json();
+      const listing = `/listings/${id}`;
+      expect((await request("POST", `${listing}/submit`)).json().error.code).toBe("description_required");
+
+      expect((await request("PATCH", listing, { description: "Used for a year, with a scuff on the lens hood." })).statusCode).toBe(200);
+      const photo = multipartBody({}, { name: "lens.png", type: "image/png", data: PNG });
+      expect((await request("POST", `${listing}/media`, photo.payload, photo.headers)).statusCode).toBe(201);
+      expect((await request("POST", `${listing}/submit`)).json().error.code).toBe("video_required");
+      expect((await request("GET", listing)).json().status).toBe("draft");
+      expect(await live.db.selectFrom("valuation_jobs").select("id").execute()).toEqual([]);
+
+      const video = multipartBody({}, { name: "lens.mp4", type: "video/mp4", data: Buffer.from("\0\0\0\x18ftypmp42") });
+      expect((await request("POST", `${listing}/media`, video.payload, video.headers)).statusCode).toBe(201);
+      expect((await request("POST", `${listing}/submit`)).statusCode).toBe(202);
+    } finally {
+      await app.close();
+      await live.db.destroy();
+    }
+  });
+
   it("needs_more_info, edit -> draft -> resubmit; owner reject returns to draft", async () => {
     const a = await trader(ctx, "A");
     const { createListing, submitListing, updateListing, rejectEstimate } = await import("../src/services/listings");

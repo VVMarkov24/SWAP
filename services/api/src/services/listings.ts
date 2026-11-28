@@ -155,7 +155,7 @@ export async function deleteMedia(ctx: AppContext, ownerId: string, listingId: s
 
 /**
  * Queues a verification. Idempotent: submitting an already submitted/valuating listing returns it unchanged.
- * Needs a title and at least one media file; the verifier decides whether the media is enough.
+ * Live verification requires a video and a written description. The verifier assesses their quality.
  */
 export async function submitListing(ctx: AppContext, ownerId: string, id: string): Promise<ListingRow> {
   await withTx(ctx, async (tx) => {
@@ -174,9 +174,18 @@ export async function submitListing(ctx: AppContext, ownerId: string, id: string
       if (cur.status === "submitted" || cur.status === "valuating") return; // idempotent repeat
       throw conflict("invalid_state", `A listing in status "${cur.status}" cannot be submitted.`, { status: cur.status });
     }
-    const listing = await trx.selectFrom("listings").select("version").where("id", "=", id).executeTakeFirstOrThrow();
-    const media = await trx.selectFrom("media").select((eb) => eb.fn.countAll<number>().as("c")).where("listing_id", "=", id).executeTakeFirstOrThrow();
-    if (Number(media.c) === 0) throw unprocessable("media_required", "Upload at least one photo or video before submitting.");
+    const listing = await trx.selectFrom("listings").select(["version", "description"]).where("id", "=", id).executeTakeFirstOrThrow();
+    const media = await trx.selectFrom("media").select("kind").where("listing_id", "=", id).execute();
+    if (ctx.config.valuationProvider === "verifier") {
+      if (!listing.description.trim()) {
+        throw unprocessable("description_required", "Describe the item and mention how long you used it and any defects.");
+      }
+      if (!media.some((item) => item.kind === "video")) {
+        throw unprocessable("video_required", "Upload a video showing the item, its condition and any defects before submitting.");
+      }
+    } else if (media.length === 0) {
+      throw unprocessable("media_required", "Upload at least one photo or video before submitting.");
+    }
     await trx
       .insertInto("valuation_jobs")
       .values({
