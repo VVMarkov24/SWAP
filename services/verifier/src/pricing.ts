@@ -1,14 +1,14 @@
 import type Anthropic from "@anthropic-ai/sdk";
 
 /**
- * Anthropic first-party list prices in USD per million tokens (claude-api skill, cached 2026-11-03).
- * Cache writes are the 5-minute TTL rate (1.25x input). Re-check before budgeting on these numbers.
+ * Anthropic first-party list prices in USD per million tokens, checked 2026-11-28:
+ * https://platform.claude.com/docs/en/about-claude/pricing
+ * Cache writes are the 5-minute TTL rate (1.25x input).
  */
 type Rate = { input: number; output: number; cacheRead: number; cacheWrite: number };
 type ModelPrice = Rate & { longContext?: { thresholdTokens: number } & Rate };
 
 const PRICES: Record<string, ModelPrice> = {
-  "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   "claude-haiku-5-5": {
     input: 0.1,
