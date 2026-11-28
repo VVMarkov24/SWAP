@@ -49,6 +49,7 @@ type Ctx = {
   transientSkip: boolean;
   rejectedOffers: RunMeta["rejectedOffers"];
   polishCheck?: string;
+  bypassCache: boolean;
 };
 
 export class ClaudeValuationProvider implements ValuationProvider {
@@ -67,7 +68,7 @@ export class ClaudeValuationProvider implements ValuationProvider {
     this.cache = deps.cache ?? new ResultCache<ValuationResult>(this.cfg.cacheTtlSeconds * 1000, 500, () => this.now().getTime());
   }
 
-  async valuate(s: ListingSubmission, opts?: { signal?: AbortSignal }): Promise<ValuationResult> {
+  async valuate(s: ListingSubmission, opts?: { signal?: AbortSignal; bypassCache?: boolean }): Promise<ValuationResult> {
     const started = Date.now();
     const now = this.now();
     const deadline = AbortSignal.timeout(this.cfg.timeouts.deadlineMs);
@@ -79,7 +80,7 @@ export class ClaudeValuationProvider implements ValuationProvider {
       this.cfg.budget.perOwnerPerDayUsd,
       this.cfg.budget.globalPerDayUsd,
     );
-    const ctx: Ctx = { s, now, budget, signal, transientSkip: false, rejectedOffers: [] };
+    const ctx: Ctx = { s, now, budget, signal, transientSkip: false, rejectedOffers: [], bypassCache: opts?.bypassCache ?? false };
     let cacheHit = false;
     let result: ValuationResult;
     try {
@@ -215,12 +216,12 @@ export class ClaudeValuationProvider implements ValuationProvider {
         images: unique.map((i) => i.sha256),
       }),
     );
-    const cached = this.cache.get(cacheKey);
+    const cached = ctx.bypassCache ? undefined : this.cache.get(cacheKey);
     if (cached) return { result: cached, cacheHit: true };
 
     const result = await this.analyse(ctx, unique, market, base, needsInfo);
     if (usedClientFrames) result.reasoning += " Video checking used still frames supplied by the app because the server video decoder was unavailable.";
-    if (!ctx.transientSkip) this.cache.set(cacheKey, result);
+    if (!ctx.transientSkip && !ctx.bypassCache) this.cache.set(cacheKey, result);
     return { result, cacheHit: false };
   }
 

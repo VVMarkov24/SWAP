@@ -246,6 +246,22 @@ describe("eval fixtures (offline replay)", () => {
     await p.valuate(submission({ ownerId: "owner-b" }));
     expect(llm.count("vision")).toBe(2);
   });
+
+  it("bypasses cache for a fresh assessment without replacing the cached listing result", async () => {
+    const llm = new ReplayLlm({
+      vision: [visionMsg(vision()), visionMsg(vision({ conditionGrade: "poor" }))],
+      prices: [priceMsg(SHOPS, SHOP_OFFERS), priceMsg(SHOPS, SHOP_OFFERS)],
+      polish: [polishMsg(GOLDEN_POLISH), polishMsg(GOLDEN_POLISH)],
+    });
+    const p = provider(llm);
+    const original = await p.valuate(submission());
+    const fresh = await p.valuate(submission(), { bypassCache: true });
+    const cachedAgain = await p.valuate(submission());
+
+    expect(fresh.estimatedValue).not.toEqual(original.estimatedValue);
+    expect(cachedAgain.estimatedValue).toEqual(original.estimatedValue);
+    expect(llm.count("vision")).toBe(2);
+  });
 });
 
 describe("factory", () => {

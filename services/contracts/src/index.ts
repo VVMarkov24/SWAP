@@ -79,7 +79,7 @@ export type ValuationResult = {
 };
 
 export interface ValuationProvider {
-  valuate(submission: ListingSubmission, opts?: { signal?: AbortSignal }): Promise<ValuationResult>;
+  valuate(submission: ListingSubmission, opts?: { signal?: AbortSignal; bypassCache?: boolean }): Promise<ValuationResult>;
 }
 
 /** Listing lifecycle owned by the API. */
