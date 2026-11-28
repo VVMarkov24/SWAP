@@ -19,10 +19,24 @@ export function declaredDefects(s: ListingSubmission): DetectedDefect[] {
     .map((description) => ({ description, source: "text" as const, severity: declaredSeverity(description) }));
 }
 
-/** Drops a declared defect when a visible defect already describes the same thing (shared 5-letter stem). */
+/** Merge only descriptions that normalize to the same words; shared stems can describe distinct damage. */
 export function mergeDefects(visible: DetectedDefect[], declared: DetectedDefect[]): DetectedDefect[] {
-  const stems = new Set(visible.flatMap((d) => words(d.description).filter((w) => w.length >= 5).map((w) => w.slice(0, 5))));
-  return [...visible, ...declared.filter((d) => !words(d.description).some((w) => w.length >= 5 && stems.has(w.slice(0, 5))))];
+  const articles = new Set(["a", "an", "the"]);
+  const key = (description: string) => words(description).filter((word) => !articles.has(word)).join(" ");
+  const rank: Record<DetectedDefect["severity"], number> = { cosmetic: 0, minor: 1, major: 2 };
+  const merged = visible.map((defect) => ({ ...defect }));
+  const visibleByKey = new Map(merged.map((defect, index) => [key(defect.description), index]));
+
+  for (const defect of declared) {
+    const index = visibleByKey.get(key(defect.description));
+    if (index === undefined) {
+      merged.push(defect);
+      continue;
+    }
+    if (rank[defect.severity] > rank[merged[index]!.severity]) merged[index]!.severity = defect.severity;
+  }
+
+  return merged;
 }
 
 const REJECTION: Record<(typeof PROHIBITED_KINDS)[number], string> = {
