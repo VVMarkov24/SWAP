@@ -21,6 +21,11 @@ private struct MarketplaceWantsCandidate: WantsListing {
     var category: ItemCategory { ItemCategory(rawValue: listing.category) ?? .other }
 }
 
+private struct PendingMarketplacePick {
+    let listing: MarketplaceListing
+    let offeredListingID: String
+}
+
 struct MarketplaceWantsScreen: View {
     @Environment(MarketplaceStore.self) private var store
     @Environment(MarketplaceNavigation.self) private var navigation
@@ -36,6 +41,7 @@ struct MarketplaceWantsScreen: View {
     @State private var searchError: String?
     @State private var submittedRequest: String?
     @State private var details: MarketplaceListing?
+    @State private var pendingPick: PendingMarketplacePick?
     @State private var savedDetails: [String: MarketplaceListing] = [:]
     @State private var mysteryID: UUID?
     @State private var mystery: MarketplaceListing?
@@ -83,6 +89,8 @@ struct MarketplaceWantsScreen: View {
         .onDisappear { clearSearch(); mysteryID = nil }
         .onChange(of: offered?.id) { _, _ in
             clearSearch()
+            pendingPick = nil
+            details = nil
             mysteryID = nil
             mystery = nil
             mysteryMessage = nil
@@ -90,10 +98,10 @@ struct MarketplaceWantsScreen: View {
         }
         .onChange(of: offered?.wants?.likes) { _, _ in if !edited { loadFromServer() } }
         .onChange(of: offered?.wants?.request) { _, _ in if !edited { loadFromServer() } }
-        .sheet(item: $details) { listing in
+        .sheet(item: $details, onDismiss: commitPendingPick) { listing in
             listingDetails(listing)
         }
-        .sheet(item: $mystery) { listing in
+        .sheet(item: $mystery, onDismiss: commitPendingPick) { listing in
             listingDetails(listing, isMystery: true)
         }
     }
@@ -300,11 +308,20 @@ struct MarketplaceWantsScreen: View {
     private func listingDetails(_ listing: MarketplaceListing, isMystery: Bool = false) -> some View {
         MarketplaceWantsDetail(listing: listing, isMystery: isMystery,
                                picked: rank.contains(listing.id), hasOffer: offered != nil, canPick: offered != nil && rank.count < maxPicks,
-                               onPick: { addPick(listing) }, onOffer: { details = nil; mystery = nil; navigation.tab = .myItem })
+                               onPick: {
+                                   guard let offeredListingID = offered?.id else { return }
+                                   pendingPick = PendingMarketplacePick(listing: listing, offeredListingID: offeredListingID)
+                               }, onOffer: { details = nil; mystery = nil; navigation.tab = .myItem })
     }
 
-    private func addPick(_ listing: MarketplaceListing) {
-        guard offered != nil, listing.status == "published", listing.owner.id != store.trader?.id,
+    private func commitPendingPick() {
+        guard let pick = pendingPick else { return }
+        pendingPick = nil
+        addPick(pick.listing, forListingID: pick.offeredListingID)
+    }
+
+    private func addPick(_ listing: MarketplaceListing, forListingID listingID: String) {
+        guard offered?.id == listingID, listing.status == "published", listing.owner.id != store.trader?.id,
               !rank.contains(listing.id), rank.count < maxPicks else { return }
         withMotion(Motion.snappy) {
             savedDetails[listing.id] = listing
