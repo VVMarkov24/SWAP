@@ -121,7 +121,7 @@ struct HomeView: View {
         case .awaiting: "Your loop is ready"
         case .meet: "Time to meet"
         case .swapped: "Swapped"
-        case .none: "No loop yet"
+        case .none: store.myItem == nil ? "Start your first swap" : (hasAvailablePicks ? "Ready to find a swap" : "Choose what you’d take")
         }
     }
 
@@ -139,8 +139,8 @@ struct HomeView: View {
             return "The loop closed. Your item went to a new home and you got one back."
         case .none:
             return store.myItem == nil
-                ? "Offer one thing you don't use. A loop finds you one you will."
-                : "Your \(store.myItem?.title ?? "item") is on the line. A loop opens when picks connect."
+                ? "Add something you’d like to give. Then choose the items you’d take in exchange."
+                : (hasAvailablePicks ? "Your item and picks are ready. Review any offer in Swaps before accepting." : "Your item is listed. Open Wants to choose the items you’d accept in exchange.")
         }
     }
 
@@ -156,24 +156,32 @@ struct HomeView: View {
         return (pick, item)
     }
 
+    private var hasAvailablePicks: Bool {
+        store.myWants.acceptable.compactMap(store.item).contains { $0.availability == .available }
+    }
+
     @ViewBuilder
     private var noLoop: some View {
-        let suggestion = unblocker
-        VStack(alignment: .leading, spacing: 0) {
-            Text(store.myItem == nil ? "Your line starts here" : "Planned line")
-                .font(.rounded(16, .heavy))
-                .foregroundStyle(Color.ink)
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-            LoopStubMap(mine: store.myItem, suggestion: suggestion?.1)
+        VStack(alignment: .leading, spacing: Space.m) {
+            if store.myItem == nil {
+                Button { router.tab = .myItem } label: {
+                    Label("Offer an item", systemImage: "plus")
+                }
+                .buttonStyle(.chunky)
+            } else if !hasAvailablePicks {
+                Button("Choose items") { router.tab = .wants }
+                    .buttonStyle(.chunky)
+            } else {
+                Button("Find my swap", action: find).buttonStyle(.chunky)
+            }
         }
+        .padding(20)
         .matteCard()
 
-        VStack(alignment: .leading, spacing: Space.m) {
-            if let (pick, item) = suggestion {
-                Text("Pick 1 more item to open a loop")
+        if let (pick, item) = unblocker {
+            VStack(alignment: .leading, spacing: Space.m) {
+                Text("Another item you could take")
                     .font(.rounded(22, .heavy, relativeTo: .title2))
-                    .tracking(-0.4)
                     .foregroundStyle(Color.ink)
                 HStack(spacing: Space.s) {
                     Sticker(item: item, tone: .lilac, size: 52)
@@ -183,17 +191,19 @@ struct HomeView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                HStack(spacing: Space.s) {
-                    Button("Find my swap", action: find).buttonStyle(.chunkySecondary)
-                    Button("I'd take it") { withMotion(Motion.bouncy) { store.setAcceptable(item.id, true) } }
-                        .buttonStyle(.chunky)
-                }
-            } else if store.myItem == nil {
-                Button { router.tab = .myItem } label: { Label("Offer an item", systemImage: "plus").labelStyle(.titleAndIcon) }
-                    .buttonStyle(.chunky)
-            } else {
-                Button("Find my swap", action: find).buttonStyle(.chunky)
+                Button("I'd take it") { withMotion(Motion.bouncy) { store.setAcceptable(item.id, true) } }
+                    .buttonStyle(.chunkySecondary)
             }
+            .padding(20)
+            .matteCard()
+        }
+
+        VStack(alignment: .leading, spacing: Space.s) {
+            Text("Where to go").font(.rounded(22, .heavy, relativeTo: .title2))
+                .accessibilityAddTraits(.isHeader)
+            Text("My item holds what you’re offering. Wants helps you choose and rank what you’d take. Swaps holds your offers and handover details.")
+                .foregroundStyle(Color.stone)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
         .matteCard()
@@ -210,8 +220,8 @@ struct HomeView: View {
         let picks = store.myWants.acceptable.compactMap(store.item)
         let nearby = store.availableItems.filter { $0.ownerID != store.me?.id }
         return HStack(spacing: Space.s) {
-            tile(count: picks.count, title: "You'd take", items: picks, tone: .lilac) { router.tab = .wants }
-            tile(count: nearby.count, title: "Nearby", items: nearby, tone: .bone) { router.tab = .discover }
+            tile(count: picks.count, title: "Wants", items: picks, tone: .lilac) { router.tab = .wants }
+            tile(count: nearby.count, title: "Discover", items: nearby, tone: .bone) { router.tab = .discover }
         }
     }
 
