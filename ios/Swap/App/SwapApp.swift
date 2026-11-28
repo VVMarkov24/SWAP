@@ -7,6 +7,7 @@ struct SwapApp: App {
     @State private var store: SwapStore
     @State private var router = Router()
     @State private var intelligence = SwapIntelligence()
+    @State private var showingLaunch = ChainLaunchOverlay.shouldPresent
 
     init() {
         let url = URL.documentsDirectory.appending(path: "swap-store.json")
@@ -24,32 +25,43 @@ struct SwapApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if usesOfflineDemo {
-                RootView()
-                    .environment(store)
-                    .environment(router)
-                    .environment(intelligence)
-                    .task {
-                        #if DEBUG
-                        // `-designAccept 1`: accept the preview loop after a beat, for stamp screenshots.
-                        if UserDefaults.standard.bool(forKey: "designAccept"), let p = store.myActiveProposal {
-                            try? await Task.sleep(for: .seconds(2.5))
-                            guard !Task.isCancelled else { return }
-                            withMotion(Motion.bouncy) { store.accept(p.id) }
+            Group {
+                if usesOfflineDemo {
+                    RootView()
+                        .environment(store)
+                        .environment(router)
+                        .environment(intelligence)
+                        .task {
+                            #if DEBUG
+                            // `-designAccept 1`: accept the preview loop after a beat, for stamp screenshots.
+                            if UserDefaults.standard.bool(forKey: "designAccept"), let p = store.myActiveProposal {
+                                try? await Task.sleep(for: .seconds(2.5))
+                                guard !Task.isCancelled else { return }
+                                withMotion(Motion.bouncy) { store.accept(p.id) }
+                            }
+                            #endif
                         }
-                        #endif
-                    }
-                    .task {
-                        // Expiry and simulated test-participant responses.
-                        while !Task.isCancelled {
-                            try? await Task.sleep(for: .seconds(1))
-                            guard !Task.isCancelled else { return }
-                            store.tick()
+                        .task {
+                            // Expiry and simulated test-participant responses.
+                            while !Task.isCancelled {
+                                try? await Task.sleep(for: .seconds(1))
+                                guard !Task.isCancelled else { return }
+                                store.tick()
+                            }
                         }
-                    }
-            } else {
-                MarketplaceEntry()
-                    .environment(intelligence)
+                } else {
+                    MarketplaceEntry()
+                        .environment(intelligence)
+                }
+            }
+            .allowsHitTesting(!showingLaunch)
+            .accessibilityHidden(showingLaunch)
+            .overlay {
+                if showingLaunch {
+                    ChainLaunchOverlay { showingLaunch = false }
+                        .transition(.opacity)
+                        .zIndex(1)
+                }
             }
         }
     }
