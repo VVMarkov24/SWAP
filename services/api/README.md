@@ -15,7 +15,7 @@ pnpm -C services test
 pnpm -C services typecheck
 ```
 
-The API defaults to `http://127.0.0.1:8787` with SQLite and local uploads. The demo uses an isolated temporary store and synthetic listings. It exercises 14 traders, approval notifications, multiple pair offers, longer loops, a losing competing offer and code-confirmed meetup. Mock estimates are generated offline.
+The API defaults to `http://127.0.0.1:8787` with SQLite and local uploads. The demo uses an isolated temporary store and synthetic listings. It exercises 14 traders, approval notifications, multiple pair offers, longer loops, a losing competing offer and code-confirmed meetup. Mock estimates are generated offline. In the iOS simulator, choose **Join a marketplace** and enter `http://localhost:8787`. Use an HTTPS endpoint for a physical device.
 
 ### Live verification
 
@@ -91,4 +91,4 @@ stateDiagram-v2
 
 ## Integration status
 
-The server uses device tokens and a pollable notification outbox. Signups, uploads and valuation submissions have per-process limits configured in `.env.example`. iOS API integration, push delivery, public deployment, and carrier booking are pending. The delivery method records a handover preference. Use meetup codes for the full handover demo.
+The server uses device tokens and a pollable notification outbox. Signups, uploads and valuation submissions have per-process limits configured in `.env.example`. The iOS marketplace uses the same device tokens, notifications, and offers API. Push delivery, public deployment, and carrier booking are pending. The delivery method records a handover preference. Use meetup codes for the full handover demo.

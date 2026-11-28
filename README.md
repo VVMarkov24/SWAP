@@ -77,7 +77,7 @@ Nobody here can swap directly. SWAP finds the loop, everyone accepts, and each p
 
 ## Quick start
 
-**Requirements:** macOS with Xcode 26 or newer. No third-party dependencies.
+**Requirements:** macOS with Xcode 26 or newer for the iOS app. The marketplace API also uses Node and pnpm.
 
 ```bash
 git clone https://github.com/VVMarkov24/SWAP.git
@@ -98,7 +98,7 @@ Want to see the 5-person loop right away? Follow the **[2-minute demo script](do
 
 ## Marketplace backend
 
-The HTTP API runs a shared marketplace with listing verification, explicit owner approval, ranked trade options, and handover. The iOS demo above uses its local store.
+The iOS app’s **Join a marketplace** flow connects to the shared API. In marketplace mode, **My item** handles media, verification, valuation review and owner approval. **Discover**, **Wants**, **Swaps**, and the Loop Line **Home** screen use server state.
 
 ```bash
 pnpm -C services install
@@ -106,7 +106,7 @@ pnpm -C services demo                       # offline demo with 14 labelled test
 pnpm -C services --filter @swap/api start   # http://127.0.0.1:8787
 ```
 
-For live valuation setup, media uploads and API routes, see the [backend guide](services/api/README.md).
+In the simulator, connect to `http://localhost:8787`. Physical devices need an HTTPS URL with a trusted certificate. Choose **Try the offline demo** for the built-in test community, or switch modes from its Profile screen. The local API defaults to mock valuations. For live vision and web pricing, configure the Anthropic key and FFmpeg in the [backend guide](services/api/README.md).
 
 ## Repository layout
 
@@ -116,9 +116,11 @@ For live valuation setup, media uploads and API routes, see the [backend guide](
 │   ├── Swap.xcodeproj
 │   ├── Swap/                    # the app
 │   │   ├── App/                 # entry point, tabs, 1 s tick
-│   │   ├── DesignSystem/        # tokens, glass, cycle ring, logo
-│   │   ├── Features/            # Onboarding · Discover · Swaps · MyItem · Wants · Activity · Profile
-│   │   └── Intelligence/        # on-device AI
+│   │   ├── DesignSystem/        # Loop Line colors, matte cards, tactile buttons, and item stickers
+│   │   ├── Features/            # offline demo screens and shared Loop Line map and ticket
+│   │   ├── Intelligence/        # on-device AI for the demo
+│   │   ├── Marketplace/         # HTTP client, models, Keychain session and state
+│   │   └── MarketplaceUI/       # shared-marketplace views
 │   ├── SwapUITests/             # end-to-end flows
 │   └── Packages/SwapCore/       # models, matching engine, store, seed data + tests
 ├── services/
@@ -140,6 +142,9 @@ flowchart LR
     Store --> Engine["MatchingEngine<br/>(pure, deterministic)"]
     Store <--> Disk[("versioned JSON")]
     AI --> FM[("Foundation Models · Vision")]
+    Marketplace["Marketplace views"] --> HTTP["SWAP API"]
+    HTTP --> Verifier["Vision, web prices and valuation"]
+    HTTP --> SQL[("SQLite · listings, wants and offers")]
 ```
 
 `SwapCore` has no UI, no AI and no network. The AI layer only reads; anything it suggests counts only after the user confirms. Details: [docs/architecture.md](docs/architecture.md).
