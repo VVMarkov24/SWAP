@@ -235,6 +235,7 @@ struct MarketplaceNotification: Codable, Identifiable, Sendable {
         case "needs_more_info": "Your item needs more detail"
         case "listing_rejected": "Item review complete"
         case "valuation_failed": "Item check needs another try"
+        case "valuation_report_reviewed": "Price report reviewed"
         case "offer_new": "A swap is available"
         case "offer_accepted_by_other": "Someone accepted the swap"
         case "offer_confirmed": "Everyone accepted"

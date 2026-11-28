@@ -90,6 +90,45 @@ final class MarketplaceStore {
         }
     }
 
+    /// Selects a real published item whose estimated range includes the midpoint of the
+    /// connected trader's published offer. The caller passes current saved picks to exclude.
+    func mysteryListing(for offer: MarketplaceListing, excluding pickedIDs: Set<String>) -> MarketplaceListing? {
+        guard let trader,
+              offer.owner.id == trader.id,
+              offer.status == "published",
+              let offerValue = offer.estimatedValue,
+              Self.isValidValueBand(offerValue) else { return nil }
+
+        let midpoint = offerValue.low + (offerValue.high - offerValue.low) / 2
+        let eligible = discover.filter {
+            Self.isMysteryEligible($0, for: offer, ownerID: trader.id, midpoint: midpoint, currency: offerValue.currency, excluding: pickedIDs)
+        }
+        return eligible.randomElement()
+    }
+
+    /// Kept pure so eligibility rules can be tested without a server or random selection.
+    static func isMysteryEligible(
+        _ candidate: MarketplaceListing,
+        for offer: MarketplaceListing,
+        ownerID: String,
+        midpoint: Double,
+        currency: String,
+        excluding pickedIDs: Set<String>
+    ) -> Bool {
+        guard candidate.status == "published",
+              candidate.owner.id != ownerID,
+              candidate.id != offer.id,
+              !pickedIDs.contains(candidate.id),
+              let value = candidate.estimatedValue,
+              isValidValueBand(value),
+              value.currency.caseInsensitiveCompare(currency) == .orderedSame else { return false }
+        return value.low <= midpoint && midpoint <= value.high
+    }
+
+    private static func isValidValueBand(_ value: MarketplaceEstimate) -> Bool {
+        value.low.isFinite && value.high.isFinite && value.low >= 0 && value.high >= value.low && !value.currency.isEmpty
+    }
+
     @discardableResult
     func createListing(_ input: MarketplaceListingInput) async throws -> MarketplaceListing {
         try await changeListing { try await client.createListing(input) }
@@ -146,6 +185,11 @@ final class MarketplaceStore {
             refreshVersion += 1
             _ = try await client.setWants(listingID: listingID, likes: likes, request: request)
             await refreshAfterMutation()
+        }
+    }
+    func reportValuation(listingID: String, reason: String, suggestedAmount: Double?) async throws {
+        try await activity {
+            try await client.reportValuation(listingID: listingID, reason: reason, suggestedAmount: suggestedAmount)
         }
     }
     func refreshOffers() async throws {

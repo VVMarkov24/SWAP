@@ -95,6 +95,21 @@ final class MarketplaceClient {
     func setWants(listingID: String, likes: [String], request: String) async throws -> MarketplaceWants {
         try await send("PUT", "/listings/\(listingID)/wants", body: MarketplaceWants(likes: likes, request: request))
     }
+    func reportValuation(listingID: String, reason: String, suggestedAmount: Double?) async throws {
+        struct Input: Encodable {
+            let reason: String
+            let suggestedAmount: Double?
+        }
+        struct Accepted: Decodable {
+            let id: String
+            let status: String
+        }
+        let _: Accepted = try await send(
+            "POST",
+            "/listings/\(listingID)/valuation-reports",
+            body: Input(reason: reason, suggestedAmount: suggestedAmount)
+        )
+    }
     func offers() async throws -> [MarketplaceOffer] {
         let page: MarketplacePage<MarketplaceOffer> = try await get("/me/offers")
         return page.items
