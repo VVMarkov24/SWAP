@@ -75,7 +75,7 @@ struct SwapsView: View {
                            message: "swap only proposes items you have said you'd genuinely accept. Pick at least one.") {
                     Button { router.tab = .wants } label: { ActionLabel(title: "Choose your wants", symbol: "heart") }
                         .primaryAction()
-                    Button { router.tab = .discover } label: { ActionLabel(title: "Browse Discover") }
+                    Button { router.tab = .wants } label: { ActionLabel(title: "Choose items in Wants") }
                         .secondaryAction()
                 }
                 .padding(.top, 80)

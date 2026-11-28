@@ -218,10 +218,10 @@ struct HomeView: View {
 
     private var tiles: some View {
         let picks = store.myWants.acceptable.compactMap(store.item)
-        let nearby = store.availableItems.filter { $0.ownerID != store.me?.id }
+        let offered = store.myItem.map { [$0] } ?? []
         return HStack(spacing: Space.s) {
             tile(count: picks.count, title: "Wants", items: picks, tone: .lilac) { router.tab = .wants }
-            tile(count: nearby.count, title: "Discover", items: nearby, tone: .bone) { router.tab = .discover }
+            tile(count: offered.count, title: "My item", items: offered, tone: .bone) { router.tab = .myItem }
         }
     }
 

@@ -74,7 +74,7 @@ struct MyItemView: View {
                 Button("Withdraw", role: .destructive) { withdraw() }
                 Button("Keep it listed", role: .cancel) {}
             } message: {
-                Text("It disappears from Discover and any proposed swap that includes it is canceled.")
+                Text("It disappears from Wants searches and any proposed swap that includes it is canceled.")
             }
         }
     }

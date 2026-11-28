@@ -43,9 +43,6 @@ struct MainTabs: View {
             Tab("Home", systemImage: "point.topleft.down.to.point.bottomright.curvepath", value: AppTab.home) {
                 HomeView()
             }
-            Tab("Discover", systemImage: "square.grid.2x2", value: AppTab.discover) {
-                DiscoverView()
-            }
             Tab("Swaps", systemImage: "arrow.triangle.2.circlepath", value: AppTab.swaps) {
                 SwapsView()
             }
@@ -56,6 +53,9 @@ struct MainTabs: View {
             Tab("Wants", systemImage: "heart", value: AppTab.wants) {
                 WantsView()
             }
+        }
+        .onChange(of: router.tab) { _, tab in
+            if tab == .discover { router.tab = .wants }
         }
         .tint(.emerald)
         .sheet(isPresented: $router.showProfile) {
