@@ -8,6 +8,9 @@ struct SwapTicket: View {
     var onAccept: () -> Void = {}
     var onDecline: () -> Void = {}
     var onOpen: () -> Void = {}
+    var acceptTitle = "Accept swap"
+    var acceptMessage = "Accepting commits you to the whole loop. Nothing moves until everyone says yes."
+    var openTitle = "Open handover"
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
@@ -133,16 +136,16 @@ struct SwapTicket: View {
                         .buttonStyle(.chunkySecondary)
                         .frame(width: 118)
                     Button(action: onAccept) {
-                        Label("Accept swap", systemImage: "checkmark").labelStyle(.titleAndIcon)
+                        Label(acceptTitle, systemImage: "checkmark").labelStyle(.titleAndIcon)
                     }
                     .buttonStyle(.chunky)
                 }
-                Text("Accepting commits you to the whole loop. Nothing moves until everyone says yes.")
+                Text(acceptMessage)
                     .font(.footnote)
                     .foregroundStyle(Color.stone)
             case .confirmed, .handover:
                 Button(action: onOpen) {
-                    Label("Open handover", systemImage: "arrow.right").labelStyle(.titleAndIcon)
+                    Label(openTitle, systemImage: "arrow.right").labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.chunky)
             case .completed:

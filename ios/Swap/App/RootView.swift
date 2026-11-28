@@ -17,16 +17,25 @@ struct RootView: View {
         .font(.system(.body, design: .rounded))
         .motion(Motion.smooth, value: store.me?.id)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if store.persistenceUnavailable {
-                Label("Changes on this device won't be saved this session.", systemImage: "externaldrive.badge.exclamationmark")
-                    .font(.footnote.weight(.medium))
+            VStack(spacing: 0) {
+                Label("Practice mode · simulated swaps", systemImage: "flask")
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color.ink)
+                    .frame(maxWidth: .infinity)
                     .padding(.horizontal, Space.m)
                     .padding(.vertical, Space.xs)
-                    .glassEffect(.regular, in: .capsule)
-                    .padding(.horizontal, Space.page)
-                    .padding(.bottom, Space.xs)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .background(Color.boneDeep)
+                if store.persistenceUnavailable {
+                    Label("Changes on this device won't be saved this session.", systemImage: "externaldrive.badge.exclamationmark")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Color.ink)
+                        .padding(.horizontal, Space.m)
+                        .padding(.vertical, Space.xs)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(.horizontal, Space.page)
+                        .padding(.bottom, Space.xs)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
         }
         .motion(Motion.smooth, value: store.persistenceUnavailable)
