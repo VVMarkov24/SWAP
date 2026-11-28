@@ -26,6 +26,7 @@ struct MarketplaceWantsScreen: View {
     @Environment(MarketplaceNavigation.self) private var navigation
     @Environment(SwapIntelligence.self) private var ai
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var requestFocused: Bool
     @State private var request = ""
     @State private var rank: [String] = []
     @State private var loadedListingID: String?
@@ -110,6 +111,7 @@ struct MarketplaceWantsScreen: View {
             TextField("What would you like?", text: $request, axis: .vertical)
                 .lineLimit(2...4)
                 .marketField()
+                .focused($requestFocused)
                 .accessibilityIdentifier("market-wants-request")
                 .onChange(of: request) { _, new in
                     if nonempty(new) != submittedRequest { clearSearch() }
@@ -203,6 +205,7 @@ struct MarketplaceWantsScreen: View {
                 if let mysteryMessage { Text(mysteryMessage).font(.footnote).foregroundStyle(Color.stone) }
                 Button(mysteryID == nil ? "Reveal a mystery item" : "Looking for a mystery item…") {
                     mysteryMessage = nil
+                    requestFocused = false
                     mysteryID = UUID()
                 }
                 .buttonStyle(FirstRunButtonStyle(kind: .secondary))
@@ -303,6 +306,7 @@ struct MarketplaceWantsScreen: View {
     private func addPick(_ listing: MarketplaceListing) {
         guard offered != nil, listing.status == "published", listing.owner.id != store.trader?.id,
               !rank.contains(listing.id), rank.count < maxPicks else { return }
+        requestFocused = false
         withMotion(Motion.snappy) {
             savedDetails[listing.id] = listing
             rank.append(listing.id)
@@ -313,6 +317,7 @@ struct MarketplaceWantsScreen: View {
     @State private var shouldLoadMore = false
     private func startSearch(loadMore: Bool = false) {
         guard nonempty(request) != nil, searchID == nil else { return }
+        requestFocused = false
         submittedRequest = nonempty(request)
         shouldLoadMore = loadMore
         suggestions = nil
@@ -437,17 +442,28 @@ private struct MarketplaceWantsDetail: View {
 
     var body: some View {
         NavigationStack {
-            MarketPage(title: isMystery ? "Your mystery item" : listing.title) {
+            MarketPage(title: nil) {
                 MarketCard {
-                    if isMystery { Text(listing.title).font(.rounded(22, .heavy, relativeTo: .title2)) }
-                    MarketplaceThumbnail(path: listing.marketPhoto, category: listing.category, size: 88)
-                        .modifier(MysteryItemEntrance(enabled: isMystery))
-                    Text("From \(listing.owner.displayName)").font(.headline)
-                    if listing.owner.isTest { Text("Test participant").font(.caption).foregroundStyle(Color.stone) }
-                    MarketplaceEstimateLine(listing: listing)
-                    if let description = nonempty(listing.publishedDescription ?? listing.description) { Text(description) }
-                    ForEach(Array(listing.declaredDefects.enumerated()), id: \.offset) { _, defect in
-                        Label(defect.description, systemImage: "exclamationmark.circle").foregroundStyle(Color.stone)
+                    HStack(alignment: .top, spacing: 14) {
+                        MarketplaceThumbnail(path: listing.marketPhoto, category: listing.category, size: 64)
+                            .modifier(MysteryItemEntrance(enabled: isMystery))
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(listing.title)
+                                .font(.rounded(25, .heavy, relativeTo: .title2))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityAddTraits(.isHeader)
+                            Text(isMystery ? "Mystery gift · From \(listing.owner.displayName)" : "From \(listing.owner.displayName)")
+                                .font(.subheadline.weight(.semibold))
+                            if listing.owner.isTest { Text("Test participant").font(.caption).foregroundStyle(Color.stone) }
+                            MarketplaceEstimateLine(listing: listing)
+                        }
+                    }
+                    if !listing.declaredDefects.isEmpty {
+                        Text("Known defects")
+                            .font(.subheadline.weight(.semibold))
+                        ForEach(Array(listing.declaredDefects.enumerated()), id: \.offset) { _, defect in
+                            Label(defect.description, systemImage: "exclamationmark.circle").foregroundStyle(Color.stone)
+                        }
                     }
                     if canPick {
                         Button(added || picked ? "In your picks" : "Add to picks") {
@@ -467,9 +483,16 @@ private struct MarketplaceWantsDetail: View {
                             .font(.footnote).foregroundStyle(Color.stone)
                     }
                     if ["published", "reserved"].contains(listing.status) {
-                        Button("Report estimate") { report = true }
-                            .buttonStyle(FirstRunButtonStyle(kind: .secondary))
+                        Button { report = true } label: {
+                            Label("Report estimate", systemImage: "flag")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44, alignment: .leading)
+                                .foregroundStyle(Color.emerald)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Send this listing’s estimate for review")
                     }
+                    if let description = nonempty(listing.publishedDescription ?? listing.description) { Text(description) }
                 }
             }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } } }
