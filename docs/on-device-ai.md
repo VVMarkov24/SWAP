@@ -11,9 +11,15 @@ SWAP's AI lives in [`ios/Swap/Intelligence`](../ios/Swap/Intelligence). Its rule
 | **Unblockers** | No-match screen | "Add this to open a loop": extra listings that would close a cycle given everyone's current picks. Shortest loops come first. |
 | **Proposal explainer** | Proposal card | One plain sentence such as "You give your Sony headphones to Maria and get Velin's Keychron keyboard. 3 people, nobody pays." |
 
-Connected-marketplace Wants uses the published items already loaded in Discover. Adding a
-suggestion drafts a pick for the selected offer. **Save wants** sends the trader's confirmed
-picks and request to the marketplace server.
+Wants is the item discovery destination. A request or tappable example search returns matching
+published items. **Search more items** loads another page and ranks the expanded set on-device.
+Adding a suggestion drafts a pick for the selected offer. **Save wants** sends the trader’s
+confirmed picks and request to the marketplace server.
+
+**Mystery gift** randomly reveals an unpicked item from another trader whose estimated range
+contains the midpoint of the selected published offer’s range, in the same currency. The trader
+reviews the revealed item and estimate before explicitly adding and saving it. In an item’s details,
+**Report estimate** collects a reason and optional suggested value for review.
 
 ## Guardrails
 
@@ -23,7 +29,7 @@ picks and request to the marketplace server.
 - **Reasons grounded in listings.** The model ranks listing IDs. SWAP writes each reason from actual listing evidence or shows its category.
 - **Injection-resistant.** Listing text is treated as data, and known prompt-injection patterns are filtered out.
 - **Deadline.** Every call finishes within **8 s**. On timeout, cancellation or a busy model, it falls back to the deterministic basic path.
-- **Kill switch.** The offline demo's Profile toggle can force keyword matching. Its Wants screen labels model availability and marks keyword results.
+- **Kill switch.** The offline demo's Profile toggle can force keyword matching. Its Wants screen marks keyword results.
 - **Deterministic explainer.** The proposal sentence is a template, because the model garbled facts in evals and this sentence sits on the accept/decline card.
 - **Private logs.** Nothing user-written is logged publicly.
 
