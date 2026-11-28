@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { resolve } from "node:path";
+import { loadConfig as loadVerifierConfig, type VerifierConfig } from "@swap/verifier";
 import type { MatchConfig } from "./matching/types";
 
 const bool = z
@@ -15,7 +17,7 @@ const envSchema = z.object({
   UPLOAD_DIR: z.string().default("./uploads"),
 
   VALUATION_PROVIDER: z.enum(["mock", "verifier"]).default("mock"),
-  VALUATION_TIMEOUT_MS: int(60_000, 1),
+  VALUATION_TIMEOUT_MS: z.coerce.number().int().min(1).optional(),
   VALUATION_MAX_ATTEMPTS: int(3, 1),
   VALUATION_BACKOFF_MS: int(2_000, 0),
   VALUATION_CONCURRENCY: int(2, 1),
@@ -49,6 +51,7 @@ export type Config = {
   databaseUrl: string;
   uploadDir: string;
   valuationProvider: "mock" | "verifier";
+  verifier?: { config: VerifierConfig; apiKey: string };
   valuation: { timeoutMs: number; maxAttempts: number; backoffMs: number; concurrency: number; pollMs: number };
   match: MatchConfig;
   matchIntervalMs: number;
@@ -72,6 +75,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error(`Invalid environment:\n${lines.join("\n")}`);
   }
   const e = parsed.data;
+  let verifier: Config["verifier"];
+  if (e.VALUATION_PROVIDER === "verifier") {
+    const apiKey = env.ANTHROPIC_API_KEY?.trim();
+    if (!apiKey) throw new Error("VALUATION_PROVIDER=verifier requires ANTHROPIC_API_KEY. Use VALUATION_PROVIDER=mock for offline development.");
+    verifier = {
+      apiKey,
+      config: loadVerifierConfig({ ...env, VERIFIER_MEDIA_ROOT: resolve(e.UPLOAD_DIR) }),
+    };
+  }
   return {
     host: e.HOST,
     port: e.PORT,
@@ -79,8 +91,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     databaseUrl: e.DATABASE_URL,
     uploadDir: e.UPLOAD_DIR,
     valuationProvider: e.VALUATION_PROVIDER,
+    verifier,
     valuation: {
-      timeoutMs: e.VALUATION_TIMEOUT_MS,
+      timeoutMs: e.VALUATION_TIMEOUT_MS ?? (verifier ? verifier.config.timeouts.deadlineMs + 1_000 : 60_000),
       maxAttempts: e.VALUATION_MAX_ATTEMPTS,
       backoffMs: e.VALUATION_BACKOFF_MS,
       concurrency: e.VALUATION_CONCURRENCY,

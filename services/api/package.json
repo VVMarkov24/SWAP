@@ -13,6 +13,7 @@
   "dependencies": {
     "@fastify/multipart": "^10.0.0",
     "@swap/contracts": "workspace:*",
+    "@swap/verifier": "workspace:*",
     "better-sqlite3": "^13.0.0",
     "fastify": "^5.8.0",
     "kysely": "^0.29.0",

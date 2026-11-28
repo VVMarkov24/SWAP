@@ -193,6 +193,9 @@ importers:
       '@swap/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@swap/verifier':
+        specifier: workspace:*
+        version: link:../verifier
       better-sqlite3:
         specifier: ^13.0.0
         version: 13.2.0
@@ -225,7 +228,11 @@ importers:
         specifier: ^2.8.0
         version: 2.9.1
 
-  contracts: {}
+  contracts:
+    devDependencies:
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
 
   verifier:
     dependencies:

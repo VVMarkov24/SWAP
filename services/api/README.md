@@ -21,7 +21,7 @@ The API defaults to `http://127.0.0.1:8787` with SQLite and local uploads. The d
 
 1. Copy `services/api/.env.example` to `services/api/.env`.
 2. Set `VALUATION_PROVIDER=verifier` and supply `ANTHROPIC_API_KEY` through the server environment or the ignored `.env`.
-3. Install FFmpeg and put it on `PATH` or set `VERIFIER_FFMPEG_PATH` in the API environment for server-side frame extraction. Clients can also upload still frames linked to the video.
+3. Install FFmpeg and put it on `PATH` or set `VERIFIER_FFMPEG_PATH` in the API environment for server-side frame extraction. Clients can upload still frames linked to the video as a fallback when FFmpeg is unavailable.
 4. Start the API and submit a listing with a description and a video. Provide clear photos when useful. Record brand, model, usage time, purchase price and defects when known. The verifier can ask for more detail if the evidence is insufficient.
 
 The verifier combines media and the seller's details, searches for recent product prices, estimates a used-value range, and can suggest revised listing text. An owner notification appears in `GET /me/notifications`. The listing is visible and eligible for matching only after the owner approves the estimate. Sources and valuation reasoning are visible to the owner.
