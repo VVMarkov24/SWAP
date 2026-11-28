@@ -151,7 +151,7 @@ private struct UnblockerRow: View {
                         Label("Add & search again", systemImage: "plus")
                             .font(.subheadline.weight(.semibold))
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.chunky)
                     .tint(.actionFill)
                     .accessibilityLabel("Add \(item.title) to your picks and search again")
                 }

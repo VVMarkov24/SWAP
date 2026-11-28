@@ -181,9 +181,12 @@ final class SwapFlowTests: XCTestCase {
         pause(2.0)
         shot("19-completed")
 
-        app.tabBars.buttons["Activity"].tap()
+        app.tabBars.buttons["Home"].tap()
+        app.buttons["Activity"].firstMatch.tap()
         pause(1.0)
         shot("20-activity")
+        app.swipeDown(velocity: .fast)
+        pause(0.6)
 
         app.tabBars.buttons["Discover"].tap()
         app.buttons["Profile and settings"].firstMatch.tap()

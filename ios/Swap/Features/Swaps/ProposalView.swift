@@ -15,18 +15,14 @@ struct ProposalView: View {
 
     var body: some View {
         if let p = proposal, let me = store.me {
-            let ring = store.ring(for: p)
             let myDecision = p.decisions[me.id] ?? .pending
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.l) {
                     header(p)
 
-                    CycleRing(nodes: ring.nodes, tokens: ring.tokens,
-                              centerValue: "\(p.size)", centerCaption: "people",
-                              accessibilitySummary: ring.summary)
-                        .frame(maxWidth: 360)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, Space.xs)
+                    LoopLineMap(stations: store.loopStations(p), travelling: true)
+                        .padding(.top, Space.m)
+                        .matteCard()
 
                     if let line = explanation ?? Optional(ai.templateExplanation(of: p, for: me.id, items: store.items, participants: store.participants)) {
                         Text(line)
@@ -121,7 +117,7 @@ struct ProposalView: View {
                 }
                 .padding(.horizontal, Space.m)
                 .frame(minHeight: 60)
-                .glassEffect(.regular, in: .capsule)
+                .background(Color.boneDeep, in: .capsule)
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
         }
@@ -151,7 +147,7 @@ struct Countdown: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .glassEffect(.regular, in: .capsule)
+            .background(Color.boneDeep, in: .capsule)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Expires in \(left / 60) minutes \(left % 60) seconds")
         }

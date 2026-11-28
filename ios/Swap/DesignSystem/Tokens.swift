@@ -24,12 +24,26 @@ extension ShapeStyle where Self == Color {
     static var jade: Color { Color(light: 0x2FB383, dark: 0x3FCF9A) }
     /// Spec "mint". Named brandMint because SwiftUI already ships `Color.mint`.
     static var brandMint: Color { Color(light: 0x9EE8C8, dark: 0x9EE8C8) }
-    static var pearl: Color { Color(light: 0xF4F6F3, dark: 0x06110D) }
-    static var paper: Color { Color(light: 0xFFFFFF, dark: 0x0E1C17) }
-    static var ink: Color { Color(light: 0x0B1A15, dark: 0xEEF3F0) }
-    static var stone: Color { Color(light: 0x5E6B65, dark: 0x9AA8A1) }
+    static var pearl: Color { Color(light: 0xF2EFE6, dark: 0x0D1712) }
+    static var paper: Color { Color(light: 0xFFFFFF, dark: 0x16231C) }
+    static var ink: Color { Color(light: 0x0D1712, dark: 0xF2EFE6) }
+    static var stone: Color { Color(light: 0x6B6F68, dark: 0x9AA39C) }
     static var hairline: Color { Color(light: 0xE1E7E2, dark: 0x1F2E28) }
-    static var clay: Color { Color(light: 0xB5483A, dark: 0xE0705F) }
+    static var clay: Color { Color(light: 0xC8553D, dark: 0xC8553D) }
+
+    // Loop Line: matte, flat surfaces with one strong green and one lilac.
+    static var bone: Color { Color(light: 0xF2EFE6, dark: 0x0D1712) }
+    /// Sticker tile and quiet fills on bone.
+    static var boneDeep: Color { Color(light: 0xE3DECF, dark: 0x24342B) }
+    static var card: Color { Color(light: 0xFFFFFF, dark: 0x16231C) }
+    /// The one strong accent: primary actions and the loop line.
+    static var swapGreen: Color { Color(light: 0x00A862, dark: 0x1ED67F) }
+    /// Bottom edge of chunky green buttons.
+    static var swapGreenEdge: Color { Color(light: 0x00774A, dark: 0x12A15E) }
+    /// Secondary accent: what you get, other people.
+    static var lilac: Color { Color(light: 0xB9B2FF, dark: 0x9F97FF) }
+    /// Text on swapGreen and lilac (ink beats white on both: 5.9:1 on #00A862).
+    static var onAccentInk: Color { Color(light: 0x0D1712, dark: 0x0D1712) }
 
     /// Fill for prominent actions: evergreen in light, a lifted emerald in dark so the
     /// button separates from the near-black background while white text stays above 4.5:1.
@@ -41,14 +55,37 @@ extension ShapeStyle where Self == Color {
 // MARK: - Type
 
 extension Font {
-    /// New York, the luxury note: large titles and hero numbers only.
+    /// Rounded display typography shared by the app.
     static func serif(_ style: Font.TextStyle, weight: Font.Weight = .semibold) -> Font {
-        .system(style, design: .serif, weight: weight)
+        .system(style, design: .rounded, weight: weight == .semibold ? .heavy : weight)
+    }
+
+    /// Loop Line headlines and numbers: SF Pro Rounded, heavy and tight.
+    static func rounded(_ size: CGFloat, _ weight: Font.Weight = .heavy, relativeTo style: Font.TextStyle = .body) -> Font {
+        .system(size: UIFontMetrics(forTextStyle: style.uiKit).scaledValue(for: size), weight: weight, design: .rounded)
     }
 
     /// The lowercase wordmark: SF Pro Display Bold.
     static func wordmark(size: CGFloat) -> Font {
         .system(size: size, weight: .bold, design: .default)
+    }
+}
+
+private extension Font.TextStyle {
+    var uiKit: UIFont.TextStyle {
+        switch self {
+        case .largeTitle: .largeTitle
+        case .title: .title1
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption1
+        case .caption2: .caption2
+        default: .body
+        }
     }
 }
 

@@ -44,7 +44,8 @@ struct HandoverView: View {
                                     .symbolRenderingMode(.hierarchical)
                                     .foregroundStyle(Color.emerald)
                                     .frame(width: 44, height: 44)
-                                    .glassEffect(.regular, in: .circle)
+                                    .background(Color.boneDeep, in: .circle)
+                    .overlay(Circle().strokeBorder(Color.ink, lineWidth: 1.5))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Eyebrow(text: "Meet at")
                                     Text(p.meetingSpot)
@@ -352,7 +353,7 @@ private struct SimulatedGiverScreen: View {
                 Tag(text: "Simulated · Test participant", symbol: "flask", tint: .emerald)
                 Spacer()
                 Button(role: .close) { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.chunkySecondary)
             }
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text("\(first)'s screen")

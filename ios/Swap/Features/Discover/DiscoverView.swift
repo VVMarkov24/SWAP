@@ -105,14 +105,14 @@ private struct ItemCard: View {
         VStack(alignment: .leading, spacing: Space.s) {
             ItemArt(item: item)
                 .aspectRatio(1, contentMode: .fit)
-                .shadow(color: Color.evergreen.opacity(0.08), radius: 14, y: 8)
                 .overlay(alignment: .topTrailing) {
                     if isPicked {
                         Image(systemName: "heart.fill")
                             .font(.footnote.weight(.bold))
-                            .foregroundStyle(Color.onAccent)
+                            .foregroundStyle(Color.onAccentInk)
                             .frame(width: 30, height: 30)
-                            .glassEffect(.regular.tint(.emerald), in: .circle)
+                            .background(Color.swapGreen, in: .circle)
+                            .overlay(Circle().strokeBorder(Color.ink, lineWidth: 1.5))
                             .padding(10)
                             .transition(.scale.combined(with: .opacity))
                     }
@@ -132,7 +132,10 @@ private struct ItemCard: View {
                 if owner?.isTestParticipant == true {
                     Text("Test participant")
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color.stone.opacity(0.85))
+                        .foregroundStyle(Color.onAccentInk)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.lilac, in: .rect(cornerRadius: 6))
                 }
             }
             .padding(.horizontal, 2)

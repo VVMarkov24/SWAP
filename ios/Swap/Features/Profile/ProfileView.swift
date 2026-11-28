@@ -5,6 +5,7 @@ struct ProfileView: View {
     @Environment(SwapStore.self) private var store
     @Environment(SwapIntelligence.self) private var ai
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("swapExperience") private var experience = ""
     @State private var name = ""
     @State private var confirmReset = false
 
@@ -43,7 +44,7 @@ struct ProfileView: View {
                 } header: {
                     Text("Community")
                 } footer: {
-                    Text("The test community has 14 test participants, always labelled as such. Their answers are simulated on this device. Turning this off keeps them out of new matches; swaps already in progress still finish. Real sync between phones isn't built yet.")
+                    Text("The test community has 14 test participants, always labelled as such. Their answers are simulated on this device. Turning this off keeps them out of new matches; swaps already in progress still finish. Switch to the marketplace to trade through your connected server.")
                 }
 
                 Section {
@@ -66,6 +67,15 @@ struct ProfileView: View {
                     Text("Demo")
                 } footer: {
                     Text("Skip ahead lets the current offer expire. Reset restores the seeded community and clears your item, wants and swap history. It does not undo anything handed over in real life.")
+                }
+
+                Section {
+                    Button("Switch to marketplace") {
+                        saveName()
+                        experience = "marketplace"
+                        dismiss()
+                    }
+                    .foregroundStyle(Color.emerald)
                 }
 
                 Section {

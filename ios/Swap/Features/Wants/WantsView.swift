@@ -66,7 +66,7 @@ struct WantsView: View {
                         .foregroundStyle(Color.emerald)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .glassEffect(.regular.tint(Color.brandMint.opacity(0.3)), in: .capsule)
+                        .background(Color.boneDeep, in: .capsule)
                     Spacer()
                     Button {
                         Task { await suggest() }
@@ -77,7 +77,7 @@ struct WantsView: View {
                             Text("Suggest").font(.subheadline.weight(.semibold)).padding(.horizontal, 4)
                         }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.chunky)
                     .tint(.actionFill)
                     .disabled(request.trimmingCharacters(in: .whitespaces).isEmpty || thinking)
                     }
@@ -87,7 +87,7 @@ struct WantsView: View {
                         .foregroundStyle(Color.emerald)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .glassEffect(.regular.tint(Color.brandMint.opacity(0.3)), in: .capsule)
+                        .background(Color.boneDeep, in: .capsule)
                     Button {
                         Task { await suggest() }
                     } label: {
@@ -97,7 +97,7 @@ struct WantsView: View {
                             Text("Suggest").font(.subheadline.weight(.semibold)).padding(.horizontal, 4)
                         }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.chunky)
                     .tint(.actionFill)
                     .disabled(request.trimmingCharacters(in: .whitespaces).isEmpty || thinking)
                     }
@@ -150,7 +150,7 @@ struct WantsView: View {
                                     Label("Add to picks", systemImage: "plus")
                                         .font(.subheadline.weight(.semibold))
                                 }
-                                .buttonStyle(.glassProminent)
+                                .buttonStyle(.chunky)
                                 .tint(.actionFill)
                                 .accessibilityLabel("Add \(item.title) to your picks")
                             }

@@ -118,7 +118,8 @@ struct OfferEditor: View {
     // MARK: Photo
 
     private var photoHeader: some View {
-        ZStack {
+        let photoTitle = form.photo == nil ? "Add photo" : "Change"
+        return ZStack {
             if let data = form.photo, let image = UIImage(data: data) {
                 Image(uiImage: image)
                     .resizable()
@@ -136,11 +137,11 @@ struct OfferEditor: View {
         .overlay(alignment: .bottomTrailing) {
             if !drafting {
                 PhotosPicker(selection: $pickerItem, matching: .images) {
-                    Label(form.photo == nil ? "Add photo" : "Change", systemImage: "photo")
+                    Label(photoTitle, systemImage: "photo")
                         .font(.footnote.weight(.semibold))
                         .padding(.horizontal, 4)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.chunkySecondary)
                 .padding(Space.s)
             }
         }
@@ -346,7 +347,7 @@ private struct ScanningOverlay: View {
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .glassEffect(.regular.tint(Color.evergreen.opacity(0.4)), in: .capsule)
+                    .background(Color.onAccentInk, in: .capsule)
             }
         }
         .onAppear {

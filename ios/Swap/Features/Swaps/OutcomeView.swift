@@ -94,11 +94,12 @@ struct OutcomeView: View {
     @ViewBuilder private var ended: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Image(systemName: proposal.status.symbol)
-                .font(.system(size: 34, weight: .light))
+                .font(.system(size: 34, weight: .bold))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(proposal.status.tint)
                 .frame(width: 72, height: 72)
-                .glassEffect(.regular, in: .circle)
+                .background(Color.boneDeep, in: .circle)
+                    .overlay(Circle().strokeBorder(Color.ink, lineWidth: 1.5))
             Text(headline)
                 .font(.serif(.largeTitle))
                 .foregroundStyle(Color.ink)

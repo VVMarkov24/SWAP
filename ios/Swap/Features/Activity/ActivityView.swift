@@ -15,7 +15,7 @@ struct ActivityView: View {
                     if store.myProposals.isEmpty {
                         EmptyState(symbol: "clock", title: "Nothing here yet",
                                    message: "Your proposals, confirmed swaps and outcomes will appear here.") {
-                            Button { router.tab = .swaps } label: { ActionLabel(title: "Go to Swaps") }
+                            Button { router.showActivity = false; router.tab = .swaps } label: { ActionLabel(title: "Go to Swaps") }
                                 .secondaryAction()
                         }
                         .padding(.top, Space.xl)
@@ -48,7 +48,7 @@ struct ActivityView: View {
         GlassCard(padding: Space.l) {
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text("\(store.recirculatedItemCount)")
-                    .font(.system(size: 56, weight: .semibold, design: .serif))
+                    .font(.system(size: 56, weight: .semibold, design: .rounded))
                     .foregroundStyle(Color.ink)
                     .contentTransition(.numericText())
                 Text("\(store.recirculatedItemCount == 1 ? "item" : "items") recirculated in \(store.community)")
@@ -82,7 +82,8 @@ private struct TimelineRow: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(proposal.status.tint)
                     .frame(width: 36, height: 36)
-                    .glassEffect(.regular, in: .circle)
+                    .background(Color.boneDeep, in: .circle)
+                    .overlay(Circle().strokeBorder(Color.ink, lineWidth: 1.5))
                 if !isLast {
                     Rectangle().fill(Color.hairline).frame(width: 1.5).frame(maxHeight: .infinity)
                 }

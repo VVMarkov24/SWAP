@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Glass capsule chip. Selected chips take an emerald tint.
+/// Outlined preference chip with a solid green selected state.
 struct Chip: View {
     let title: String
     var symbol: String? = nil
@@ -19,13 +19,14 @@ struct Chip: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(isSelected ? Color.onAccent : Color.ink)
+            .foregroundStyle(isSelected ? Color.onAccentInk : Color.ink)
             .padding(.horizontal, 14)
-            .frame(minHeight: 36)
+            .frame(minHeight: 44)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .glassEffect(isSelected ? .regular.tint(.emerald).interactive() : .regular.interactive(), in: .capsule)
+        .background(isSelected ? Color.swapGreen : Color.card, in: .capsule)
+        .overlay(Capsule().strokeBorder(Color.ink, lineWidth: 1.5))
         .sensoryFeedback(.selection, trigger: isSelected)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -42,11 +43,11 @@ struct Tag: View {
             if let symbol { Image(systemName: symbol).imageScale(.small) }
             Text(text)
         }
-        .font(.caption2.weight(.semibold))
-        .foregroundStyle(tint)
+        .font(.system(.caption2, design: .rounded, weight: .bold))
+        .foregroundStyle(text == "Test participant" ? Color.onAccentInk : tint)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(tint.opacity(0.12), in: .capsule)
+        .background(text == "Test participant" ? Color.lilac : Color.boneDeep, in: .rect(cornerRadius: 7))
     }
 }
 
@@ -71,6 +72,6 @@ struct StatusPill: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
+        .background(Color.boneDeep, in: .capsule)
     }
 }

@@ -42,7 +42,7 @@ struct Avatar: View {
             if isMe {
                 Text("You")
                     .font(.system(size: size * 0.3, weight: .bold))
-                    .foregroundStyle(Color.onAccent)
+                    .foregroundStyle(Color.onAccentInk)
             } else {
                 Image(systemName: participant?.avatarSymbol ?? "person.fill")
                     .font(.system(size: size * 0.42, weight: .medium))
@@ -51,7 +51,8 @@ struct Avatar: View {
             }
         }
         .frame(width: size, height: size)
-        .glassEffect(isMe ? .regular.tint(.emerald) : .regular, in: .circle)
+        .background(isMe ? Color.swapGreen : Color.boneDeep, in: .circle)
+        .overlay(Circle().strokeBorder(Color.ink, lineWidth: 1.5))
         .accessibilityHidden(true)
     }
 }
@@ -129,11 +130,12 @@ struct EmptyState<Actions: View>: View {
                 LogoMark(size: 88)
             } else if let symbol {
                 Image(systemName: symbol)
-                    .font(.system(size: 40, weight: .light))
+                    .font(.system(size: 40, weight: .bold))
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(Color.emerald)
                     .frame(width: 96, height: 96)
-                    .glassEffect(.regular, in: .circle)
+                    .background(Color.boneDeep, in: .circle)
+                    .overlay(Circle().strokeBorder(Color.ink, lineWidth: 1.5))
             }
             VStack(spacing: Space.xs) {
                 Text(title)

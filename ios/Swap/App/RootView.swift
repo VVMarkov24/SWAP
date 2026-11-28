@@ -14,6 +14,7 @@ struct RootView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
         }
+        .font(.system(.body, design: .rounded))
         .motion(Motion.smooth, value: store.me?.id)
         .safeAreaInset(edge: .top, spacing: 0) {
             if store.persistenceUnavailable {
@@ -39,6 +40,9 @@ struct MainTabs: View {
     var body: some View {
         @Bindable var router = router
         TabView(selection: $router.tab) {
+            Tab("Home", systemImage: "point.topleft.down.to.point.bottomright.curvepath", value: AppTab.home) {
+                HomeView()
+            }
             Tab("Discover", systemImage: "square.grid.2x2", value: AppTab.discover) {
                 DiscoverView()
             }
@@ -52,13 +56,14 @@ struct MainTabs: View {
             Tab("Wants", systemImage: "heart", value: AppTab.wants) {
                 WantsView()
             }
-            Tab("Activity", systemImage: "clock", value: AppTab.activity) {
-                ActivityView()
-            }
         }
         .tint(.emerald)
         .sheet(isPresented: $router.showProfile) {
             ProfileView()
+        }
+        .sheet(isPresented: $router.showActivity) {
+            ActivityView()
+                .presentationDragIndicator(.visible)
         }
     }
 

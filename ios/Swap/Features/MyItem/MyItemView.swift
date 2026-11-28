@@ -116,7 +116,8 @@ struct MyItemView: View {
 
             VStack(spacing: Space.s) {
                 PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
-                    ActionLabel(title: "Choose a photo", symbol: "photo.on.rectangle")
+                    Label("Choose a photo", systemImage: "photo.on.rectangle")
+                        .frame(maxWidth: .infinity)
                 }
                 .primaryAction()
                 if cameraAvailable {
@@ -141,7 +142,6 @@ struct MyItemView: View {
         return VStack(alignment: .leading, spacing: Space.l) {
             ItemArt(item: item, radius: Radius.card)
                 .aspectRatio(1.15, contentMode: .fit)
-                .shadow(color: Color.evergreen.opacity(0.10), radius: 20, y: 10)
                 .padding(.top, Space.xs)
 
             VStack(alignment: .leading, spacing: Space.xs) {

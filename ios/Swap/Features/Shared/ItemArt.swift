@@ -1,7 +1,7 @@
 import SwiftUI
 import SwapCore
 
-/// The item's photo, or its SF Symbol set on a quiet mint tile.
+/// The item photo or a flat illustrated tile.
 struct ItemArt: View {
     let item: Item
     var radius: CGFloat = Radius.tile
@@ -19,8 +19,7 @@ struct ItemArt: View {
                 }
             }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(Color.white.opacity(0.55), lineWidth: 1).blendMode(.overlay))
-            .overlay(shape.strokeBorder(Color.hairline.opacity(0.6), lineWidth: 0.5))
+            .overlay(shape.strokeBorder(Color.ink, lineWidth: 1.5))
             .accessibilityHidden(true)
     }
 }
@@ -33,13 +32,11 @@ struct SymbolArt: View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             ZStack {
-                Color.paper
-                RadialGradient(colors: [Color.brandMint.opacity(scheme == .dark ? 0.16 : 0.55), .clear],
-                               center: .init(x: 0.3, y: 0.2), startRadius: 0, endRadius: side * 1.1)
+                Color.boneDeep
                 Image(systemName: symbol)
-                    .font(.system(size: side * 0.34, weight: .light))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(Color.emerald)
+                    .font(.system(size: side * 0.34, weight: .bold))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(Color.ink)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
