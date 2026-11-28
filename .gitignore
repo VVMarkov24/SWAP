@@ -34,3 +34,10 @@ _archive/
 .env.*
 *.p12
 *.mobileprovision
+
+# Node services
+node_modules/
+services/**/dist/
+services/**/*.db
+services/**/*.db-*
+services/**/uploads/
