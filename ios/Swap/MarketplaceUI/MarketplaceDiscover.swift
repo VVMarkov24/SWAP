@@ -306,7 +306,6 @@ struct MarketplaceWantsScreen: View {
     private func addPick(_ listing: MarketplaceListing) {
         guard offered != nil, listing.status == "published", listing.owner.id != store.trader?.id,
               !rank.contains(listing.id), rank.count < maxPicks else { return }
-        requestFocused = false
         withMotion(Motion.snappy) {
             savedDetails[listing.id] = listing
             rank.append(listing.id)
