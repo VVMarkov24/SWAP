@@ -180,6 +180,8 @@ private struct MarketplaceListingEditor: View {
         MarketPage(title: listingID == nil ? "Offer an item" : "Edit your item") {
             MarketCard {
                 MarketHeading(title: "Item details")
+                Text("Add a title to save a draft. For an estimate, include a description and a video showing the item, its condition and any defects.")
+                    .foregroundStyle(Color.stone)
                 TextField("Item title", text: $input.title).marketField().accessibilityIdentifier("market-item-title")
                 Picker("Category", selection: $input.category) {
                     ForEach(ItemCategory.allCases) { category in Text(category.title).tag(category.rawValue) }
@@ -234,12 +236,21 @@ private struct MarketplaceListingEditor: View {
             Button("Submit for verification") { Task { await save(submit: true) } }
                 .buttonStyle(.chunky)
                 .disabled(working || !canSave)
-            Button("Save draft") { Task { await save(submit: false) } }
-                .buttonStyle(.chunkySecondary)
-                .disabled(working || !canSave)
             Button("Close") { dismiss() }.buttonStyle(.chunkySecondary).disabled(working)
         }
         .interactiveDismissDisabled(working)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button("Save draft") { Task { await save(submit: false) } }
+                .buttonStyle(.chunkySecondary)
+                .disabled(working || !canSave)
+                .accessibilityHint("Save the item details you have entered so far.")
+                .frame(maxWidth: 560)
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity)
+                .background(Color.bone)
+        }
     }
 
     private var canSave: Bool { (input.title.trimmingCharacters(in: .whitespacesAndNewlines).count) >= 3 }
