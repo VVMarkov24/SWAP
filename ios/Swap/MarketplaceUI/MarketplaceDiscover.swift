@@ -294,8 +294,8 @@ struct MarketplaceWantsScreen: View {
     }
 
     @ViewBuilder private func addButton(for listing: MarketplaceListing) -> some View {
-        if offered != nil {
-            Button("Add to picks") { addPick(listing) }
+        if let offered {
+            Button("Add to picks") { addPick(listing, forListingID: offered.id) }
                 .buttonStyle(FirstRunButtonStyle(kind: .secondary))
                 .disabled(navigation.busy || rank.count >= maxPicks || rank.contains(listing.id) || listing.status != "published")
                 .accessibilityLabel("Add \(listing.title) to picks")
