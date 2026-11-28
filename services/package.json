@@ -3,6 +3,7 @@
   "private": true,
   "packageManager": "pnpm@12.23.0",
   "scripts": {
+    "demo": "pnpm --filter @swap/api exec tsx src/demo.ts",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"
