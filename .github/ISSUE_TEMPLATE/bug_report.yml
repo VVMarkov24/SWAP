@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in SWAP doesn't work as expected
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting! Please check existing issues first. Security issues go to the Security tab, not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Onboard as …
+        2. Pick …
+        3. Tap Find my swap
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Discover
+        - Swaps / proposal
+        - Handover
+        - My item / offer
+        - Wants / AI suggestions
+        - Activity
+        - Profile / settings
+        - Onboarding
+        - Matching engine (SwapCore)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and iOS version
+      placeholder: iPhone 18 Pro simulator, iOS 26.2
+    validations:
+      required: true
+  - type: dropdown
+    id: appearance
+    attributes:
+      label: Appearance
+      multiple: true
+      options: [Light, Dark, Large text, Reduce Motion, VoiceOver]
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or logs

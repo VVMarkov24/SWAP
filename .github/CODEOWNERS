@@ -1,0 +1,5 @@
+# Default reviewers for everything
+*                         @VVMarkov24 @avdyanov24
+
+# Engine and store
+/ios/Packages/SwapCore/   @VVMarkov24 @avdyanov24

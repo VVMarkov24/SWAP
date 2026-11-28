@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest an idea or improvement
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is hard or impossible today? Who is it for?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface
+      options: [iOS app, SWAP Live (web), Matching engine, On-device AI, Docs]
+    validations:
+      required: true
+  - type: checkboxes
+    id: honesty
+    attributes:
+      label: Product rules
+      options:
+        - label: This keeps SWAP honest — no fake matches, no double allocation, AI only suggests, no CO₂/money claims.
+          required: true
