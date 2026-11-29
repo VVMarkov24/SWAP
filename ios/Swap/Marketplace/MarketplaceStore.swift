@@ -7,6 +7,7 @@ final class MarketplaceStore {
     let client: MarketplaceClient
     private let reminderCenter = MarketplaceReminderCenter()
     var baseURL: URL { client.baseURL }
+    private(set) var accountDeletion: MarketplaceAccountDeletion?
     private(set) var trader: MarketplaceTrader?
     private(set) var myListings: [MarketplaceListing] = []
     private(set) var discover: [MarketplaceListing] = []
@@ -43,6 +44,11 @@ final class MarketplaceStore {
 
     func restoreSession() async throws {
         try await activity {
+            accountDeletion = try client.storedDeletionReceipt()
+            if accountDeletion?.status == "pending" {
+                do { try await refreshDeletionStatus() } catch { errorMessage = "Deletion status could not be refreshed. You can try again." }
+                if accountDeletion?.status == "completed" { return }
+            }
             let version = sessionVersion
             let startingEpoch = sharedSessionEpoch()
             let startingTraderID = sharedTraderReference()
@@ -61,6 +67,9 @@ final class MarketplaceStore {
             trader = restored
             notificationTraderID = restored?.id
             persistTraderReference(restored?.id)
+            if restored?.deletionStatus == "pending", accountDeletion == nil {
+                accountDeletion = MarketplaceAccountDeletion(status: "pending", statusUrl: nil, message: "Account deletion is pending while your deliveries are resolved.", support: nil, offerIds: nil)
+            }
             if trader != nil { try await loadSnapshot() }
         }
     }
@@ -73,11 +82,26 @@ final class MarketplaceStore {
             trader = connected
             notificationTraderID = connected.id
             persistTraderReference(connected.id)
+            accountDeletion = nil
             try await loadSnapshot()
         }
     }
 
     func signOut() throws {
+        beginLocalSignOut()
+        let signOutError: Error?
+        do { try client.signOut(); signOutError = nil }
+        catch { signOutError = error }
+        finishLocalSignOut()
+        if let signOutError { throw signOutError }
+    }
+
+    private func clearLocalAccount() {
+        beginLocalSignOut()
+        finishLocalSignOut()
+    }
+
+    private func beginLocalSignOut() {
         let signedOutTraderID = notificationTraderID ?? trader?.id
         if let signedOutTraderID {
             let endpoint = baseURL
@@ -99,9 +123,9 @@ final class MarketplaceStore {
             refreshVersion += 1
             offerSyncVersion += 1
         }
-        let signOutError: Error?
-        do { try client.signOut(); signOutError = nil }
-        catch { signOutError = error }
+    }
+
+    private func finishLocalSignOut() {
         trader = nil
         notificationTraderID = nil
         persistTraderReference(nil)
@@ -114,14 +138,68 @@ final class MarketplaceStore {
         accountWants = MarketplaceWants(likes: [], request: "")
         interests = []
         courierSettings = MarketplaceCourierSettings(profile: nil, pickupOffices: [])
+        wantsSaveTask?.cancel()
         wantsSaveVersion += 1
         wantsSaveError = nil
         wantsSaving = false
         errorMessage = nil
-        if let signOutError { throw signOutError }
     }
 
     func setViewingMyItem(_ isViewing: Bool) { isViewingMyItem = isViewing }
+    func deleteAccount() async throws {
+        let deletion = try await client.deleteAccount()
+        accountDeletion = deletion
+        if deletion.status == "pending" {
+            refreshVersion += 1
+            sessionVersion += 1
+            wantsSaveTask?.cancel()
+            notifications = []
+            nextDiscoverCursor = nil
+            discover = []
+            myListings = []
+            accountWants = MarketplaceWants(likes: [], request: "")
+            interests = []
+            courierSettings = MarketplaceCourierSettings(profile: nil, pickupOffices: [])
+            wantsSaveVersion += 1
+            wantsSaving = false
+            wantsSaveError = nil
+            try client.saveDeletionReceipt(deletion)
+            offers = try await client.offers()
+        } else {
+            try completeLocalDeletion()
+        }
+    }
+
+    func refreshDeletionStatus() async throws {
+        guard let receipt = accountDeletion, receipt.status == "pending", receipt.statusUrl != nil else { return }
+        let result = try await client.deletionStatus(receipt)
+        if result.status == "completed" {
+            try completeLocalDeletion()
+        } else if result.status != "pending" {
+            throw MarketplaceAPIError(status: 0, code: "invalid_deletion_status", message: "Deletion status is unavailable. Please try again.")
+        }
+    }
+
+    private func completeLocalDeletion() throws {
+        beginLocalSignOut()
+        let result = Result { try client.signOut() }
+        finishLocalSignOut()
+        accountDeletion = .completed
+        try client.clearDeletionReceipt()
+        try result.get()
+    }
+
+    func reportSafety(_ target: MarketplaceSafetyTarget, reason: String) async throws {
+        try await client.reportSafety(target, reason: reason)
+    }
+
+    func blockTrader(id: String) async throws {
+        try await client.blockTrader(id: id)
+        let hiddenIDs = Set(discover.filter { $0.owner.id == id }.map(\.id))
+        discover.removeAll { $0.owner.id == id }
+        accountWants.likes.removeAll { hiddenIDs.contains($0) }
+        try await refresh()
+    }
 
     func refresh() async throws {
         try await activity { try await loadSnapshot() }
@@ -247,10 +325,15 @@ final class MarketplaceStore {
             do {
                 try await Task.sleep(for: .seconds(60))
                 guard !Task.isCancelled, isConnected else { return }
-                try await refreshOfferRemindersOnly()
-                if isViewingMyItem,
-                   myListings.contains(where: { $0.status == "submitted" || $0.status == "valuating" || $0.estimateStatus == "pending" }) {
-                    try await refreshInProgressListings()
+                if accountDeletion?.status == "pending" {
+                    try await refreshDeletionStatus()
+                    if isConnected { offers = try await client.offers() }
+                } else {
+                    try await refreshOfferRemindersOnly()
+                    if isViewingMyItem,
+                       myListings.contains(where: { $0.status == "submitted" || $0.status == "valuating" || $0.estimateStatus == "pending" }) {
+                        try await refreshInProgressListings()
+                    }
                 }
                 if let pollingErrorMessage, errorMessage == pollingErrorMessage { errorMessage = nil }
                 pollingErrorMessage = nil
@@ -482,6 +565,10 @@ final class MarketplaceStore {
 
     private func loadSnapshot(refreshDiscover: Bool = true) async throws {
         guard isConnected else { return }
+        if accountDeletion?.status == "pending" || trader?.deletionStatus == "pending" {
+            offers = try await client.offers()
+            return
+        }
         let session = sessionVersion
         guard let expectedTraderID = trader?.id,
               let sharedEpoch = sharedSessionEpoch(),

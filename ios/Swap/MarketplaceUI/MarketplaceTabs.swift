@@ -53,11 +53,9 @@ struct MarketplaceTabs: View {
                     MarketplaceSwaps()
                 }
                 .badge(store.offers.filter { $0.status == "open" && $0.size >= 3 && $0.delivery?.available == true && $0.you.decision == "pending" }.count)
-                Tab("My item", systemImage: "shippingbox", value: AppTab.myItem) {
-                    MarketplaceListings()
-                }
-                Tab("Wants", systemImage: "heart", value: AppTab.wants) {
-                    MarketplaceWantsScreen()
+                if store.accountDeletion?.status != "pending" {
+                    Tab("My item", systemImage: "shippingbox", value: AppTab.myItem) { MarketplaceListings() }
+                    Tab("Wants", systemImage: "heart", value: AppTab.wants) { MarketplaceWantsScreen() }
                 }
             }
             .onChange(of: navigation.tab) { _, tab in
@@ -66,6 +64,14 @@ struct MarketplaceTabs: View {
             }
             .tint(Color.emerald)
             .environment(navigation)
+        }
+        .onChange(of: store.accountDeletion?.status) { _, status in
+            if status == "pending" {
+                navigation.tab = .home
+                navigation.activity = false
+                navigation.wantsListingID = nil
+                navigation.wantsRequest = nil
+            }
         }
         .sheet(isPresented: $navigation.activity) { MarketplaceActivity().environment(navigation) }
         .sheet(isPresented: Binding(
@@ -124,15 +130,26 @@ struct MarketplaceHome: View {
             HStack(spacing: 12) {
                 MarketWordmark()
                 Spacer()
+                if store.accountDeletion?.status != "pending" {
                 MarketIconButton(label: "Activity", symbol: "clock") { navigation.activity = true }
                     .overlay(alignment: .topTrailing) {
                         if store.notifications.contains(where: { !$0.read }) {
                             Circle().fill(Color.lilac).frame(width: 10, height: 10).allowsHitTesting(false)
                         }
                     }
+                }
                 MarketIconButton(label: "Profile", symbol: "person") { navigation.profile = true }
             }
-            if let offer = active ?? lastCompleted {
+            if store.accountDeletion?.status == "pending" {
+                MarketCard {
+                    MarketHeading(title: "Account deletion requested")
+                    Text("Your remaining deliveries need to be resolved before deletion can finish.")
+                        .foregroundStyle(Color.stone)
+                    Button("View your deliveries") { navigation.tab = .swaps }
+                        .buttonStyle(FirstRunButtonStyle())
+                    Button("Deletion status") { navigation.profile = true }.frame(minHeight: 44)
+                }
+            } else if let offer = active ?? lastCompleted {
                 MarketplaceOfferCard(offer: offer, showHeadline: true)
                     .id(offer.id)
             } else {
@@ -140,7 +157,7 @@ struct MarketplaceHome: View {
                     .id(journeyStep)
                     .marketArrival()
             }
-            if active != nil || lastCompleted != nil {
+            if store.accountDeletion?.status != "pending", active != nil || lastCompleted != nil {
                 HStack(alignment: .top, spacing: 12) {
                     tile("Wants", icon: "heart.fill", tab: .wants)
                     tile("My item", icon: "shippingbox.fill", tab: .myItem)
@@ -333,6 +350,9 @@ private struct MarketplaceProfile: View {
     @State private var phone = ""
     @State private var officeID = ""
     @State private var saved = false
+    @State private var confirmDeletion = false
+    @State private var deletionWorking = false
+    @State private var deletionFailure: String?
     let exit: () -> Void
 
     var body: some View {
@@ -343,6 +363,22 @@ private struct MarketplaceProfile: View {
                     Text("Your courier details are used for your deliveries.")
                         .foregroundStyle(Color.stone)
                 }
+                if store.accountDeletion?.status == "pending" {
+                    MarketCard {
+                        MarketHeading(title: "Deletion pending")
+                        Text(store.accountDeletion?.message ?? "Your remaining deliveries need to be resolved before your account can be deleted.")
+                            .foregroundStyle(Color.stone)
+                        Text("You can still track your deliveries and report a delivery problem from Swaps.")
+                            .font(.footnote).foregroundStyle(Color.stone)
+                        Button(deletionWorking ? "Checking…" : "Check deletion status") {
+                            refreshDeletion()
+                        }
+                        .buttonStyle(FirstRunButtonStyle(kind: .secondary))
+                        .disabled(deletionWorking)
+                        Button("View your deliveries") { dismiss(); navigation.tab = .swaps }
+                            .buttonStyle(FirstRunButtonStyle())
+                    }
+                } else {
                 MarketCard {
                     MarketHeading(title: "Courier details")
                     Text("Save these once. We’ll fill them in when you accept a courier trade.")
@@ -377,6 +413,17 @@ private struct MarketplaceProfile: View {
                     .buttonStyle(FirstRunButtonStyle())
                     .disabled(navigation.busy || nonempty(contactName) == nil || nonempty(phone) == nil || officeID.isEmpty)
                 }
+                MarketCard {
+                    MarketHeading(title: "Account")
+                    Text("Deleting your account removes your profile and listings. If a delivery is underway, we’ll finish resolving it before deletion completes.")
+                        .font(.footnote).foregroundStyle(Color.stone)
+                    Button("Delete account", role: .destructive) { confirmDeletion = true }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("delete-account")
+                        .disabled(deletionWorking)
+                }
+                }
+                if let deletionFailure { Text(deletionFailure).foregroundStyle(Color.clay).accessibilityAddTraits(.updatesFrequently) }
                 #if DEBUG
                 DisclosureGroup("Developer settings") {
                     Text(store.baseURL.absoluteString).font(.footnote).textSelection(.enabled)
@@ -385,6 +432,21 @@ private struct MarketplaceProfile: View {
                 #endif
             }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .confirmationDialog("Delete your account?", isPresented: $confirmDeletion, titleVisibility: .visible) {
+                Button("Delete account", role: .destructive) {
+                    deletionWorking = true
+                    deletionFailure = nil
+                    Task {
+                        defer { deletionWorking = false }
+                        do {
+                            try await store.deleteAccount()
+                            if store.accountDeletion?.status == "completed" { dismiss() }
+                        } catch { deletionFailure = error.localizedDescription }
+                    }
+                }
+            } message: {
+                Text("Your profile and listings will be deleted. Open offers will be canceled. Any parcel already being delivered must be resolved first.")
+            }
             .onAppear {
                 guard let profile = store.courierSettings.profile else { return }
                 contactName = profile.contactName
@@ -393,6 +455,19 @@ private struct MarketplaceProfile: View {
             }
         }
     }
+    private func refreshDeletion() {
+        deletionWorking = true
+        deletionFailure = nil
+        Task {
+            defer { deletionWorking = false }
+            do {
+                if store.accountDeletion?.statusUrl == nil { try await store.deleteAccount() }
+                else { try await store.refreshDeletionStatus() }
+                if store.accountDeletion?.status == "completed" { dismiss() }
+            } catch { deletionFailure = error.localizedDescription }
+        }
+    }
+
 }
 
 struct MarketplaceActivity: View {
