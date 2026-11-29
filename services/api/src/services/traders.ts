@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { AppContext } from "../context";
-import { iso, newId, sha256 } from "../context";
+import { requireActive } from "./trust-policy";
+import { iso, newId, sha256, withTx } from "../context";
 import type { TradersTable } from "../db/types";
 
 export type TraderRow = TradersTable;
@@ -39,7 +40,10 @@ export async function authenticate(ctx: AppContext, token: string): Promise<Trad
 }
 
 export async function renameTrader(ctx: AppContext, id: string, displayName: string): Promise<void> {
-  await ctx.db.updateTable("traders").set({ display_name: displayName }).where("id", "=", id).execute();
+  await withTx(ctx, async ({ trx }) => {
+    await trx.updateTable("traders").set({ display_name: displayName }).where("id", "=", id).execute();
+    await requireActive(trx, id);
+  });
 }
 
 export async function getTraders(ctx: AppContext, ids: string[]): Promise<Map<string, TraderRow>> {

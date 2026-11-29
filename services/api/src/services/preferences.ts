@@ -1,3 +1,4 @@
+import { requireActive } from "./trust-policy";
 import { z } from "zod";
 import type { AppContext, Tx } from "../context";
 import { iso, withTx } from "../context";
@@ -18,6 +19,7 @@ export async function setAccountWants(ctx: AppContext, traderId: string, input: 
   if (new Set(input.likes).size !== input.likes.length) throw unprocessable("duplicate_likes", "Each item can be liked once.");
   await withTx(ctx, async (tx) => {
     await tx.trx.insertInto("trader_preferences").values({ trader_id: traderId, wants_json: null, courier_json: null, cooldown_until: null }).onConflict((oc) => oc.doNothing()).execute();
+    await requireActive(tx.trx, traderId);
     const old = await tx.trx.selectFrom("trader_preferences").select("wants_json").where("trader_id", "=", traderId).executeTakeFirstOrThrow();
     const retained = old.wants_json ? (JSON.parse(old.wants_json) as Wants).likes : [];
     if (input.likes.length) {
@@ -43,6 +45,7 @@ export async function saveProfile(tx: Tx, traderId: string, input: CourierProfil
   const profile: CourierProfile = { contactName: input.contactName, phone: input.phone, pickupOffice: input.pickupOffice };
   await tx.trx.insertInto("trader_preferences").values({ trader_id: traderId, wants_json: null, courier_json: JSON.stringify(profile), cooldown_until: null })
     .onConflict((oc) => oc.column("trader_id").doUpdateSet({ courier_json: JSON.stringify(profile) })).execute();
+  await requireActive(tx.trx, traderId);
 }
 export async function getCourierProfile(ctx: AppContext, traderId: string) {
   const row = await ctx.db.selectFrom("trader_preferences").select("courier_json").where("trader_id", "=", traderId).executeTakeFirst();

@@ -1,3 +1,4 @@
+import { SqliteDailyLedger } from "./valuation/spend-ledger";
 import { EventEmitter } from "node:events";
 import type { Config } from "./config";
 import type { AppContext } from "./context";
@@ -12,11 +13,14 @@ export async function createContext(
   if (overrides.migrate !== false) await migrate(db);
   const bus = new EventEmitter();
   bus.setMaxListeners(0);
+  const clock = overrides.clock ?? (() => new Date());
+  const spendLedger = !overrides.provider && config.valuationProvider === "verifier" ? new SqliteDailyLedger(config.databaseUrl, clock) : undefined;
   return {
     config,
     db,
-    clock: overrides.clock ?? (() => new Date()),
-    provider: overrides.provider ?? createValuationProvider(config),
+    clock,
+    spendLedger,
+    provider: overrides.provider ?? createValuationProvider(config, { ledger: spendLedger, now: clock }),
     bus,
     push: overrides.push ?? null,
   };

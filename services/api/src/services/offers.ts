@@ -1,3 +1,4 @@
+import { unsafeParticipants } from "./trust-policy";
 import type { AppContext, Tx } from "../context";
 import { conflict, notFound, AppError } from "../errors";
 import { iso, newId, withTx } from "../context";
@@ -65,6 +66,9 @@ export async function createOfferFromOption(ctx: AppContext, option: Option): Pr
       const listingIds = option.legs.map((l) => l.listingId);
       const pilot = ctx.config.custodyPilot;
       if (option.size < 3 || option.size > 5 || !pilot || !ctx.config.adminTraderIds.length || (pilot.traderIds.length && option.participantIds.some((id) => !pilot.traderIds.includes(id)))) throw new Rollback();
+      if (await unsafeParticipants(trx, option.participantIds)) throw new Rollback();
+      const hidden = await trx.selectFrom("listing_moderation").select("listing_id").where("listing_id", "in", listingIds).where("hidden", "=", 1).executeTakeFirst();
+      if (hidden) throw new Rollback();
       const overlap = await trx.selectFrom("offer_participants").innerJoin("offers", "offers.id", "offer_participants.offer_id").select("offer_id").where("offers.status", "in", LIVE).where("offers.id", "!=", id).where((eb) => eb.or([eb("give_listing_id", "in", listingIds), eb("trader_id", "in", option.participantIds)])).executeTakeFirst();
       if (overlap) throw new Rollback();
       const prefs = await trx.selectFrom("trader_preferences").selectAll().where("trader_id", "in", option.participantIds).execute();
@@ -250,6 +254,11 @@ export async function acceptOffer(ctx: AppContext, traderId: string, offerId: st
 
     if (offer.status === "open" && offer.expires_at > now) {
       const participants = await trx.selectFrom("offer_participants").selectAll().where("offer_id", "=", offerId).execute();
+      const hidden = await trx.selectFrom("listing_moderation").select("listing_id").where("listing_id", "in", participants.map((p) => p.give_listing_id)).where("hidden", "=", 1).executeTakeFirst();
+      if (hidden || await unsafeParticipants(trx, participants.map((p) => p.trader_id))) {
+        await cancelOpenOffers(tx, ctx, [offerId], "A participant or listing is unavailable");
+        return { ok: false, error: conflict("offer_not_open", "A participant or listing is unavailable.") };
+      }
       await requireDeliveryConsent(tx, ctx, offer, participants, traderId);
     }
     if (flipped === 0) {

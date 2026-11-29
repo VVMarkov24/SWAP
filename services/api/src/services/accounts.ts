@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { requireActive } from "./trust-policy";
 import type { AppContext } from "../context";
 import { iso, newId, withTx } from "../context";
 import { badRequest, conflict, notFound } from "../errors";
@@ -70,6 +71,7 @@ export async function linkVerifiedIdentity(
             .onConflict((oc) => oc.column("trader_id").doNothing())
             .execute();
 
+          await requireActive(trx, traderId);
           const account = await trx.selectFrom("accounts").select("id").where("trader_id", "=", traderId).executeTakeFirstOrThrow();
           const existing = await trx.selectFrom("account_identities").select(["account_id"])
             .where("issuer", "=", issuer).where("subject", "=", subject).executeTakeFirst();

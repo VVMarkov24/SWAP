@@ -25,6 +25,7 @@ describe("estimate reports", () => {
     const lateReporter = await trader(ctx, "Late reporter");
     const admin = await trader(ctx, "Admin");
     ctx.config.adminTraderIds.push(admin.trader.id);
+    ctx.config.adminApiKey = "test-only-moderation-service-key-00000";
     const listingId = await publish(ctx, owner.trader.id, "Acme X1 headphones", [100, 120]);
     const currentAt = iso(ctx);
     const current = valuation({ low: 100, high: 120 }, currentAt);
@@ -73,8 +74,8 @@ describe("estimate reports", () => {
       expect(updatedListing).toMatchObject({ status: "published", current_valuation_id: valuationId, value_low: 100, value_high: 120 });
 
       const denied = await app.inject({ method: "GET", url: "/admin/valuation-reports", headers: headers(reporter.token) });
-      expect(denied.statusCode).toBe(403);
-      const adminView = await app.inject({ method: "GET", url: "/admin/valuation-reports", headers: headers(admin.token) });
+      expect(denied.statusCode).toBe(401);
+      const adminView = await app.inject({ method: "GET", url: "/admin/valuation-reports", headers: headers(ctx.config.adminApiKey!) });
       expect(adminView.statusCode).toBe(200);
       expect(adminView.json().items.find((item: { id: string }) => item.id === created.id)).toMatchObject({ reporterId: reporter.trader.id, reason: "Current displayed value seems too low.", outcome: "plausible" });
       const notifications = await ctx.db.selectFrom("notifications").selectAll().where("trader_id", "=", admin.trader.id).execute();
@@ -88,7 +89,7 @@ describe("estimate reports", () => {
       expect(late.statusCode).toBe(202);
       expect(late.json().status).toBe("assessed");
       expect(valuate).toHaveBeenCalledTimes(1);
-      const adminItems = (await app.inject({ method: "GET", url: "/admin/valuation-reports", headers: headers(admin.token) })).json().items;
+      const adminItems = (await app.inject({ method: "GET", url: "/admin/valuation-reports", headers: headers(ctx.config.adminApiKey!) })).json().items;
       expect(adminItems.find((item: { id: string }) => item.id === created.id)).toMatchObject({ reporterId: reporter.trader.id, reason: "Current displayed value seems too low.", outcome: "plausible" });
       expect(adminItems.find((item: { id: string }) => item.id === late.json().id)).toMatchObject({ outcome: "plausible", status: "assessed" });
       expect(await ctx.db.selectFrom("notifications").select("id").where("trader_id", "=", admin.trader.id).execute()).toHaveLength(4);
@@ -104,6 +105,7 @@ describe("estimate reports", () => {
     const reporter = await trader(ctx, "Reporter");
     const admin = await trader(ctx, "Admin");
     ctx.config.adminTraderIds.push(admin.trader.id);
+    ctx.config.adminApiKey = "test-only-moderation-service-key-00000";
     const listingId = await publish(ctx, owner.trader.id, "Acme X1 headphones", [100, 120]);
     const currentAt = iso(ctx);
     const current = valuation({ low: 100, high: 120 }, currentAt);

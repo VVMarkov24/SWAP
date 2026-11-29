@@ -1,3 +1,4 @@
+import { hiddenFrom, requireActive } from "./trust-policy";
 import type { Money, ValuationResult } from "@swap/contracts";
 import type { AppContext } from "../context";
 import { iso, newId, withTx } from "../context";
@@ -56,7 +57,7 @@ export async function createValuationReport(
   input: ValuationReportInput,
 ): Promise<{ id: string; status: ValuationReportsTable["status"] }> {
   const listing = await getListing(ctx, listingId);
-  if (!listing || (listing.status !== "published" && listing.status !== "reserved")) throw notFound("Published listing");
+  if (!listing || await hiddenFrom(ctx.db, reporterId, listing.owner_id, listingId) || (listing.status !== "published" && listing.status !== "reserved")) throw notFound("Published listing");
   if (!listing.current_valuation_id) throw conflict("estimate_unavailable", "This listing has no current approved estimate.");
   const valuation = await ctx.db.selectFrom("valuations").selectAll().where("id", "=", listing.current_valuation_id).executeTakeFirst();
   if (!valuation || valuation.listing_version !== listing.version || valuation.status !== "ok") {
@@ -69,6 +70,8 @@ export async function createValuationReport(
   const result = await withTx(ctx, async ({ trx }) => {
     const id = newId();
     // The insert is the transaction's first write. SQLite's unique key makes retries idempotent.
+    await trx.updateTable("traders").set({ id: reporterId }).where("id", "=", reporterId).execute();
+    await requireActive(trx, reporterId);
     const inserted = await trx
       .insertInto("valuation_reports")
       .values({
