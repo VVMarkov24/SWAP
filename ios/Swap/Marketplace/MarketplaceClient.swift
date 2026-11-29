@@ -14,11 +14,13 @@ final class MarketplaceClient {
     let baseURL: URL
     private let session: URLSession
     private let tokenStore: any MarketplaceTokenStore
+    private let deletionReceiptStore: any MarketplaceTokenStore
     private var token: String?
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
-    init(baseURL: URL, session: URLSession = .shared, tokenStore: any MarketplaceTokenStore = MarketplaceKeychainTokenStore()) {
+    init(baseURL: URL, session: URLSession = .shared, tokenStore: any MarketplaceTokenStore = MarketplaceKeychainTokenStore(),
+         deletionReceiptStore: any MarketplaceTokenStore = MarketplaceKeychainTokenStore(service: "bg.claudex.swap.account-deletion")) {
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         components.query = nil
         components.fragment = nil
@@ -29,6 +31,7 @@ final class MarketplaceClient {
         self.baseURL = components.url!
         self.session = session
         self.tokenStore = tokenStore
+        self.deletionReceiptStore = deletionReceiptStore
     }
 
     func restoreSession() async throws -> MarketplaceTrader? {
@@ -53,8 +56,67 @@ final class MarketplaceClient {
     }
 
     func signOut() throws {
-        try tokenStore.remove(endpoint: baseURL)
         token = nil
+        try tokenStore.remove(endpoint: baseURL)
+    }
+
+    func deleteAccount() async throws -> MarketplaceAccountDeletion {
+        let (data, response) = try await session.data(for: request("DELETE", "/me"))
+        try validate(data: data, response: response)
+        if (response as? HTTPURLResponse)?.statusCode == 204 { return .completed }
+        let result = try decoder.decode(MarketplaceAccountDeletion.self, from: data)
+        guard result.status == "pending", let path = result.statusUrl, Self.validDeletionPath(path) else {
+            throw MarketplaceAPIError(status: 0, code: "invalid_deletion_receipt", message: "The deletion request needs attention. Please contact your marketplace support.")
+        }
+        return result
+    }
+
+    func storedDeletionReceipt() throws -> MarketplaceAccountDeletion? {
+        guard let encoded = try deletionReceiptStore.load(endpoint: baseURL), let data = encoded.data(using: .utf8) else { return nil }
+        let receipt = try decoder.decode(MarketplaceAccountDeletion.self, from: data)
+        guard let path = receipt.statusUrl, Self.validDeletionPath(path) else { return nil }
+        return receipt
+    }
+
+    func saveDeletionReceipt(_ receipt: MarketplaceAccountDeletion) throws {
+        let encoded = try encoder.encode(receipt)
+        guard let string = String(data: encoded, encoding: .utf8) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
+        try deletionReceiptStore.save(string, endpoint: baseURL)
+    }
+
+    func clearDeletionReceipt() throws { try deletionReceiptStore.remove(endpoint: baseURL) }
+
+    func deletionStatus(_ receipt: MarketplaceAccountDeletion) async throws -> MarketplaceAccountDeletion {
+        guard let path = receipt.statusUrl, Self.validDeletionPath(path) else {
+            throw MarketplaceAPIError(status: 0, code: "invalid_deletion_receipt", message: "The saved deletion status is unavailable.")
+        }
+        return try await decode(request("GET", path, authenticated: false))
+    }
+
+    private static func validDeletionPath(_ path: String) -> Bool {
+        path.range(of: "^/account-deletions/[A-Za-z0-9_-]{16,256}$", options: .regularExpression) != nil
+    }
+
+    func reportSafety(_ target: MarketplaceSafetyTarget, reason: String) async throws {
+        struct Input: Encodable { let reason: String }
+        let path: String
+        switch target {
+        case .listing(let id, _): path = "/listings/\(id)/reports"
+        case .trader(let trader): path = "/traders/\(trader.id)/reports"
+        }
+        var request = try request("POST", path)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(Input(reason: reason))
+        let (data, response) = try await session.data(for: request)
+        try validate(data: data, response: response)
+    }
+
+    func blockTrader(id: String) async throws {
+        var request = try request("PUT", "/me/blocks/\(id)")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(MarketplaceEmptyBody())
+        let (data, response) = try await session.data(for: request)
+        try validate(data: data, response: response)
     }
 
     func me() async throws -> MarketplaceTrader { try await get("/me") }

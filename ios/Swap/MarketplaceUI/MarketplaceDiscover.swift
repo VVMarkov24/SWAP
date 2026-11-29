@@ -529,7 +529,12 @@ private struct MarketplaceWantsDetail: View {
                     if let description = nonempty(listing.publishedDescription ?? listing.description) { Text(description) }
                 }
             }
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    MarketplaceSafetyMenu(listingID: listing.id, listingTitle: listing.title, traders: [listing.owner], onBlocked: { dismiss() })
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } }
+            }
         }
         .sheet(isPresented: $report) { MarketplaceEstimateReport(listing: listing) }
     }

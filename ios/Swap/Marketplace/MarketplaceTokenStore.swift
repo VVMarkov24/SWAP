@@ -8,7 +8,9 @@ protocol MarketplaceTokenStore {
 }
 
 struct MarketplaceKeychainTokenStore: MarketplaceTokenStore {
-    private let service = "bg.claudex.swap.marketplace"
+    private let service: String
+
+    init(service: String = "bg.claudex.swap.marketplace") { self.service = service }
 
     private func query(endpoint: URL) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,

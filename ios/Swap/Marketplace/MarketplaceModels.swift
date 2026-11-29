@@ -4,6 +4,35 @@ struct MarketplaceTrader: Codable, Identifiable, Sendable {
     let id: String
     let displayName: String
     let isTest: Bool
+    let deletionStatus: String?
+}
+
+struct MarketplaceAccountDeletion: Codable, Sendable {
+    let status: String
+    let statusUrl: String?
+    let message: String?
+    let support: String?
+    let offerIds: [String]?
+
+    static let completed = MarketplaceAccountDeletion(status: "completed", statusUrl: nil, message: nil, support: nil, offerIds: nil)
+}
+
+enum MarketplaceSafetyTarget: Identifiable, Sendable {
+    case listing(id: String, title: String)
+    case trader(MarketplaceTrader)
+
+    var id: String {
+        switch self {
+        case .listing(let id, _): "listing-" + id
+        case .trader(let trader): "trader-" + trader.id
+        }
+    }
+    var title: String {
+        switch self {
+        case .listing(_, let title): title
+        case .trader(let trader): trader.displayName
+        }
+    }
 }
 
 struct MarketplaceMoney: Codable, Sendable {
