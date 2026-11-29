@@ -39,8 +39,10 @@ final class MarketplaceFlowTests: XCTestCase {
         // Browse a real published fixture before this trader has an offer.
         let request = app.textFields["market-wants-request"]
         XCTAssertTrue(request.waitForExistence(timeout: 10), app.debugDescription)
+        if app.buttons["Clear search"].exists { app.buttons["Clear search"].tap() }
         request.tap()
         request.typeText("headphones")
+        XCTAssertEqual(request.value as? String, "headphones", app.debugDescription)
         let suggest = app.buttons["Suggest items"]
         for _ in 0..<3 where !suggest.isHittable { app.swipeUp() }
         suggest.tap()
@@ -104,8 +106,8 @@ final class MarketplaceFlowTests: XCTestCase {
 
     func testWantsPicksSaveBeforeListingAndSurviveRelaunch() throws {
         let environment = ProcessInfo.processInfo.environment
-        guard let server = environment["TEST_RUNNER_SWAP_TEST_SERVER_URL"] ?? environment["SWAP_TEST_SERVER_URL"] else {
-            throw XCTSkip("Requires a local marketplace with a published headphones listing.")
+        guard let server = environment["TEST_RUNNER_SWAP_TEST_PRELISTING_SERVER_URL"] ?? environment["SWAP_TEST_PRELISTING_SERVER_URL"] else {
+            throw XCTSkip("Requires a dedicated fresh marketplace fixture for this pre-listing account.")
         }
         let target = environment["SWAP_TEST_WANTS_TITLE"] ?? "QA Headphones"
         continueAfterFailure = false
@@ -118,8 +120,11 @@ final class MarketplaceFlowTests: XCTestCase {
             name.typeText("Wants QA")
             app.buttons["Join marketplace"].tap()
         }
+        let myItem = app.tabBars.buttons["My item"]
+        XCTAssertTrue(myItem.waitForExistence(timeout: 20))
+        myItem.tap()
+        XCTAssertTrue(app.staticTexts["Put an item on the line"].waitForExistence(timeout: 10), app.debugDescription)
         let wants = app.tabBars.buttons["Wants"]
-        XCTAssertTrue(wants.waitForExistence(timeout: 20))
         wants.tap()
         let savedPick = app.buttons["Change ranking for " + target]
         if savedPick.exists {
@@ -127,13 +132,12 @@ final class MarketplaceFlowTests: XCTestCase {
             app.buttons["Remove"].tap()
             XCTAssertTrue(savedPick.waitForNonExistence(timeout: 15))
         }
-        let request = app.descendants(matching: .any).matching(identifier: "market-wants-request").firstMatch
+        let request = app.textFields["market-wants-request"]
         XCTAssertTrue(request.waitForExistence(timeout: 10))
+        if app.buttons["Clear search"].exists { app.buttons["Clear search"].tap() }
         request.tap()
-        if let existing = request.value as? String, !existing.isEmpty, existing != "What would you like?" {
-            request.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
-        }
         request.typeText("headphones")
+        XCTAssertEqual(request.value as? String, "headphones", app.debugDescription)
         app.buttons["Suggest items"].tap()
         let add = app.buttons["Add " + target + " to picks"]
         XCTAssertTrue(add.waitForExistence(timeout: 20), app.debugDescription)
@@ -155,7 +159,7 @@ final class MarketplaceFlowTests: XCTestCase {
             throw XCTSkip("Set SWAP_TEST_SERVER_URL to a local marketplace API.")
         }
         let app = XCUIApplication()
-        app.launchArguments = ["-swapServerURL", server, "-swapExperience", "marketplace"]
+        app.launchArguments = ["-swapServerURL", server, "-swapExperience", "marketplace"] + displayArguments
         app.launch()
 
         let name = app.textFields["marketplace-name"]
