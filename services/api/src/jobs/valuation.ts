@@ -6,6 +6,8 @@ import type { ValuationJobsTable } from "../db/types";
 import { parseDefects, type ListingRow } from "../services/listing-views";
 import { parseValuationResult } from "../valuation/schema";
 import { newId } from "../context";
+import { cancelOpenOffersTouching } from "../services/offers";
+import { refreshMarketplace } from "../services/matching";
 
 const n = (r: { numUpdatedRows: bigint } | undefined): number => Number(r?.numUpdatedRows ?? 0n);
 type Job = ValuationJobsTable;
@@ -85,7 +87,8 @@ async function runJob(ctx: AppContext, job: Job): Promise<void> {
   const finish = (status: "done" | "failed", error: string | null = null) =>
     ctx.db.updateTable("valuation_jobs").set({ status, last_error: error, updated_at: iso(ctx) }).where("id", "=", job.id).execute();
 
-  // Only a listing still at the job's version and in submitted/valuating is worth valuating.
+  // Legacy submissions transition through valuating. Instant-published listings keep their
+  // public status while the estimate runs, but only at the version that created this job.
   const moved = n(
     await ctx.db
       .updateTable("listings")
@@ -96,7 +99,8 @@ async function runJob(ctx: AppContext, job: Job): Promise<void> {
       .executeTakeFirst(),
   );
   const listing = await ctx.db.selectFrom("listings").selectAll().where("id", "=", job.listing_id).executeTakeFirst();
-  if (moved === 0 || !listing) {
+  const alreadyPublished = (listing?.status === "published" || listing?.status === "reserved") && listing.version === job.listing_version;
+  if ((moved === 0 && !alreadyPublished) || !listing) {
     await finish("done", "superseded");
     return;
   }
@@ -120,16 +124,28 @@ async function runJob(ctx: AppContext, job: Job): Promise<void> {
   }
 
   await withTx(ctx, async ({ trx, notify }) => {
+    const isPublished = listing.status === "published" || listing.status === "reserved";
+    const isReserved = listing.status === "reserved";
     const next = result.status === "ok" ? "awaiting_owner_approval" : result.status === "rejected" ? "rejected" : "needs_more_info";
     const valuationId = newId();
     // CAS on version and status: a stale or withdrawn listing discards the result.
     const moved2 = n(
       await trx
         .updateTable("listings")
-        .set({ status: next, current_valuation_id: valuationId, updated_at: iso(ctx) })
+        .set({
+          ...(!isPublished || (result.status === "rejected" && !isReserved) ? { status: next } : {}),
+          current_valuation_id: valuationId,
+          ...(isPublished && result.status === "ok" && result.estimatedValue ? {
+            value_low: result.estimatedValue.low,
+            value_high: result.estimatedValue.high,
+            value_currency: result.estimatedValue.currency,
+            value_confidence: result.confidence,
+          } : {}),
+          updated_at: iso(ctx),
+        })
         .where("id", "=", job.listing_id)
         .where("version", "=", job.listing_version)
-        .where("status", "=", "valuating")
+        .where("status", "in", isPublished ? ["published", "reserved"] : ["valuating"])
         .executeTakeFirst(),
     );
     await trx
@@ -157,16 +173,26 @@ async function runJob(ctx: AppContext, job: Job): Promise<void> {
         confidence: result.confidence,
         hasSuggestedDescription: Boolean(result.suggestedDescription),
       });
-    } else if (result.status === "needs_more_info") {
+    } else if (result.status === "needs_more_info" && !isPublished) {
       await notify(listing.owner_id, "needs_more_info", { listingId: listing.id, questions: result.questionsForSeller ?? [] });
-    } else {
+    } else if (result.status === "rejected" && !isPublished) {
       await notify(listing.owner_id, "listing_rejected", { listingId: listing.id, reason: result.rejectionReason ?? null });
+    } else if (result.status === "rejected") {
+      const reason = result.rejectionReason ?? "This listing does not meet SWAP's safety requirements.";
+      if (!isReserved) {
+        await cancelOpenOffersTouching({ trx, notify }, ctx, { listingIds: [listing.id] }, reason);
+      }
+      await notify(listing.owner_id, "listing_rejected", { listingId: listing.id, reason });
+    } else if (result.status === "needs_more_info") {
+      await notify(listing.owner_id, "valuation_failed", { listingId: listing.id, message: "The listing is still published, but we could not estimate it yet." });
     }
   });
+  if (listing.status === "published" || listing.status === "reserved") await refreshMarketplace(ctx);
 }
 
-/** Retries are exhausted: back to draft (new version) so the owner can resubmit, and say so. */
+/** Retries are exhausted: legacy submissions return to draft; instant-published listings stay available. */
 async function failListing(ctx: AppContext, job: Job, message: string): Promise<void> {
+  let shouldRefreshMarketplace = false;
   await withTx(ctx, async ({ trx, notify }) => {
     await trx.updateTable("valuation_jobs").set({ status: "failed", last_error: message, updated_at: iso(ctx) }).where("id", "=", job.id).execute();
     const r = await trx
@@ -176,10 +202,18 @@ async function failListing(ctx: AppContext, job: Job, message: string): Promise<
       .where("version", "=", job.listing_version)
       .where("status", "=", "valuating")
       .executeTakeFirst();
-    if (n(r) === 0) return;
+    if (n(r) === 0) {
+      const published = await trx.selectFrom("listings").select("owner_id").where("id", "=", job.listing_id)
+        .where("version", "=", job.listing_version).where("status", "in", ["published", "reserved"]).executeTakeFirst();
+      if (!published) return;
+      shouldRefreshMarketplace = true;
+      await notify(published.owner_id, "valuation_failed", { listingId: job.listing_id, message: "The listing is still published, but we could not estimate it right now." });
+      return;
+    }
     const l = await trx.selectFrom("listings").select("owner_id").where("id", "=", job.listing_id).executeTakeFirstOrThrow();
     await notify(l.owner_id, "valuation_failed", { listingId: job.listing_id, message: "We could not estimate this item right now. Please submit it again." });
   });
+  if (shouldRefreshMarketplace) await refreshMarketplace(ctx);
 }
 
 /** Processes every due job once (concurrency-limited). Returns how many were attempted. */

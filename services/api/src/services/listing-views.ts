@@ -54,8 +54,39 @@ export async function currentValuation(ctx: AppContext, r: ListingRow): Promise<
   return JSON.parse(v.result_json) as ValuationResult;
 }
 
+export type EstimateStatus = "pending" | "ready" | "unavailable";
+
+/** Resolve public estimate state in batches so marketplace pages do not issue one query per card. */
+export async function estimateStatuses(ctx: AppContext, rows: ListingRow[]): Promise<Map<string, EstimateStatus>> {
+  const result = new Map<string, EstimateStatus>();
+  if (rows.length === 0) return result;
+  const valuationIds = rows.flatMap((r) => r.current_valuation_id ? [r.current_valuation_id] : []);
+  const [valuations, jobs] = await Promise.all([
+    valuationIds.length ? ctx.db.selectFrom("valuations").selectAll().where("id", "in", valuationIds).execute() : Promise.resolve([]),
+    ctx.db.selectFrom("valuation_jobs").selectAll().where("listing_id", "in", rows.map((r) => r.id)).execute(),
+  ]);
+  const valuationById = new Map(valuations.map((v) => [v.id, v]));
+  for (const row of rows) {
+    const valuation = row.current_valuation_id ? valuationById.get(row.current_valuation_id) : undefined;
+    if (valuation && valuation.listing_version === row.version) {
+      const parsed = JSON.parse(valuation.result_json) as ValuationResult;
+      if (parsed.status === "ok" && parsed.estimatedValue) result.set(row.id, "ready");
+      else result.set(row.id, "unavailable");
+      continue;
+    }
+    if (row.value_low !== null && row.value_high !== null && row.value_currency !== null) {
+      result.set(row.id, "ready");
+      continue;
+    }
+    const job = jobs.filter((j) => j.listing_id === row.id && j.listing_version === row.version)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    result.set(row.id, job?.status === "failed" || job?.status === "done" ? "unavailable" : "pending");
+  }
+  return result;
+}
+
 /** What other traders may see of a published listing. No purchase price, no valuation reasoning or sources. */
-export function publicView(r: ListingRow, owner: TraderPublic, media: MediaTable[]) {
+export function publicView(r: ListingRow, owner: TraderPublic, media: MediaTable[], estimateStatus: EstimateStatus = "pending") {
   return {
     id: r.id,
     owner,
@@ -68,6 +99,7 @@ export function publicView(r: ListingRow, owner: TraderPublic, media: MediaTable
     usageMonths: r.usage_months ?? undefined,
     declaredDefects: parseDefects(r),
     estimatedValue: estimateOf(r),
+    estimateStatus,
     media: media.map(mediaView),
     publishedAt: r.published_at ?? undefined,
   };
@@ -75,14 +107,15 @@ export function publicView(r: ListingRow, owner: TraderPublic, media: MediaTable
 
 /** Everything about the owner's own listing, including private fields and the full valuation. */
 export async function ownerView(ctx: AppContext, r: ListingRow) {
-  const [media, valuation, owner, wants] = await Promise.all([
+  const [media, valuation, owner, wants, statuses] = await Promise.all([
     loadMedia(ctx, [r.id]),
     currentValuation(ctx, r),
     getTraders(ctx, [r.owner_id]),
     ctx.db.selectFrom("listing_wants").select("liked_listing_id").where("listing_id", "=", r.id).orderBy("rank").execute(),
+    estimateStatuses(ctx, [r]),
   ]);
   return {
-    ...publicView(r, toPublicTrader(owner.get(r.owner_id)!), media.get(r.id) ?? []),
+    ...publicView(r, toPublicTrader(owner.get(r.owner_id)!), media.get(r.id) ?? [], statuses.get(r.id)),
     description: r.description,
     publishedDescription: r.published_description ?? undefined,
     purchasePrice: r.purchase_price_amount === null ? undefined : { amount: r.purchase_price_amount, currency: r.purchase_price_currency },
