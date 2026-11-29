@@ -3,6 +3,7 @@ import SwapCore
 
 @main
 struct SwapApp: App {
+    @UIApplicationDelegateAdaptor(MarketplaceBackgroundRefresh.self) private var marketplaceBackgroundRefresh
     @AppStorage("swapExperience") private var experience = ""
     @State private var store: SwapStore
     @State private var router = Router()

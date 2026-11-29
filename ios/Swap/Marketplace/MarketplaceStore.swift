@@ -1,9 +1,11 @@
+import CryptoKit
 import Foundation
 import Observation
 
 @MainActor @Observable
 final class MarketplaceStore {
     let client: MarketplaceClient
+    private let reminderCenter = MarketplaceReminderCenter()
     var baseURL: URL { client.baseURL }
     private(set) var trader: MarketplaceTrader?
     private(set) var myListings: [MarketplaceListing] = []
@@ -21,11 +23,14 @@ final class MarketplaceStore {
     var errorMessage: String?
     var isLoading: Bool { activeOperations > 0 }
     var isConnected: Bool { trader != nil }
+    var hasBackgroundSessionIdentity: Bool { notificationTraderID != nil }
     private var activeOperations = 0
     private var refreshVersion = 0
     private var sessionVersion = 0
     private var nextDiscoverCursor: String?
     private var pollingErrorMessage: String?
+    private var lastSuccessfulSnapshotAt: Date?
+    private var notificationTraderID: String?
     var hasMoreDiscover: Bool { nextDiscoverCursor != nil }
 
     init(baseURL: URL) { client = MarketplaceClient(baseURL: baseURL) }
@@ -34,9 +39,18 @@ final class MarketplaceStore {
     func restoreSession() async throws {
         try await activity {
             let version = sessionVersion
-            let restored = try await client.restoreSession()
+            let restored: MarketplaceTrader?
+            do { restored = try await client.restoreSession() }
+            catch let error as MarketplaceAPIError where error.status == 401 {
+                notificationTraderID = nil
+                persistTraderReference(nil)
+                MarketplaceBackgroundRefresh.shared.detach(self)
+                throw error
+            }
             guard version == sessionVersion else { throw CancellationError() }
             trader = restored
+            notificationTraderID = restored?.id
+            persistTraderReference(restored?.id)
             if trader != nil { try await loadSnapshot() }
         }
     }
@@ -47,15 +61,25 @@ final class MarketplaceStore {
             let connected = try await client.connect(displayName: displayName)
             guard version == sessionVersion else { throw CancellationError() }
             trader = connected
+            notificationTraderID = connected.id
+            persistTraderReference(connected.id)
             try await loadSnapshot()
         }
     }
 
     func signOut() throws {
+        if let trader {
+            let endpoint = baseURL
+            let traderID = trader.id
+            Task { await reminderCenter.cancelPending(baseURL: endpoint, traderID: traderID) }
+        }
+        MarketplaceBackgroundRefresh.shared.detach(self)
         try client.signOut()
         sessionVersion += 1
         refreshVersion += 1
         trader = nil
+        notificationTraderID = nil
+        persistTraderReference(nil)
         myListings = []
         discover = []
         offers = []
@@ -74,13 +98,67 @@ final class MarketplaceStore {
         try await activity { try await loadSnapshot() }
     }
 
+    func refreshForActivation() async {
+        guard lastSuccessfulSnapshotAt.map({ Date().timeIntervalSince($0) >= 15 }) ?? true else { return }
+        if isConnected { try? await refreshOfferRemindersOnly() }
+        else { try? await restoreSession() }
+    }
+
+    func refreshForBackground() async throws {
+        guard notificationTraderID != nil || restoreBackgroundIdentity() else {
+            throw MarketplaceAPIError(status: 401, code: "session_missing", message: "Sign in to refresh marketplace offers.")
+        }
+        guard let traderID = notificationTraderID else { return }
+        let latestOffers: [MarketplaceOffer]
+        do { latestOffers = try await client.offers() }
+        catch let error as MarketplaceAPIError where error.status == 401 {
+            try? client.signOut()
+            notificationTraderID = nil
+            persistTraderReference(nil)
+            throw error
+        }
+        offers = latestOffers
+        lastSuccessfulSnapshotAt = .now
+        await reminderCenter.synchronize(baseURL: baseURL, traderID: traderID, offers: offers)
+    }
+
+    private func refreshOfferRemindersOnly() async throws {
+        try await activity {
+            try await refreshForBackground()
+        }
+    }
+
+    private func restoreBackgroundIdentity() -> Bool {
+        do {
+            guard try client.restoreSavedToken(),
+                  let savedTraderID = UserDefaults.standard.string(forKey: Self.traderReferenceKey(baseURL: baseURL)),
+                  !savedTraderID.isEmpty else { return false }
+            notificationTraderID = savedTraderID
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func persistTraderReference(_ traderID: String?) {
+        let key = Self.traderReferenceKey(baseURL: baseURL)
+        if let traderID { UserDefaults.standard.set(traderID, forKey: key) }
+        else { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
+    private static func traderReferenceKey(baseURL: URL) -> String {
+        let digest = SHA256.hash(data: Data(baseURL.absoluteString.lowercased().utf8))
+            .map { String(format: "%02x", $0) }.joined().prefix(20)
+        return "swap.marketplace.trader.\(digest)"
+    }
+
     /// Call from a view task so SwiftUI cancels polling when the marketplace leaves the screen.
     func poll() async {
         while !Task.isCancelled && isConnected {
             do {
-                try await Task.sleep(for: .seconds(5))
+                try await Task.sleep(for: .seconds(60))
                 guard !Task.isCancelled, isConnected else { return }
-                try await loadSnapshot(refreshDiscover: false)
+                try await refreshOfferRemindersOnly()
                 if let pollingErrorMessage, errorMessage == pollingErrorMessage { errorMessage = nil }
                 pollingErrorMessage = nil
             } catch is CancellationError { return }
@@ -232,6 +310,13 @@ final class MarketplaceStore {
                 }
                 guard revision == wantsSaveVersion, session == sessionVersion else { return }
                 wantsSaving = false
+                if !desired.likes.isEmpty, let trader {
+                    await reminderCenter.requestPermissionAfterFirstSavedPick(
+                        baseURL: baseURL,
+                        traderID: trader.id,
+                        offers: offers
+                    )
+                }
             } catch {
                 guard revision == wantsSaveVersion, session == sessionVersion else { return }
                 wantsSaving = false
@@ -327,6 +412,10 @@ final class MarketplaceStore {
         offers = swaps
         let known = Set(notifications.map(\.id))
         notifications = (notifications + updates.filter { !known.contains($0.id) }).sorted { $0.id > $1.id }
+        lastSuccessfulSnapshotAt = .now
+        if let trader {
+            await reminderCenter.synchronize(baseURL: baseURL, traderID: trader.id, offers: offers)
+        }
     }
 
     private func changeListing(_ operation: () async throws -> MarketplaceListing) async throws -> MarketplaceListing {

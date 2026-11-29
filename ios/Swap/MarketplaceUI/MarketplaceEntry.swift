@@ -100,6 +100,7 @@ struct MarketplaceEntry: View {
 }
 
 private struct MarketplaceSession: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store: MarketplaceStore
     @State private var name = ""
     @State private var restoring = true
@@ -108,6 +109,7 @@ private struct MarketplaceSession: View {
     let exit: () -> Void
 
     init(url: URL, exit: @escaping () -> Void) {
+        UserDefaults.standard.set(url.absoluteString, forKey: "swapMarketplaceEndpoint")
         _store = State(initialValue: MarketplaceStore(baseURL: url))
         self.exit = exit
     }
@@ -117,7 +119,19 @@ private struct MarketplaceSession: View {
             if store.isConnected && !restoring && !connecting {
                 MarketplaceTabs(exit: exit)
                     .environment(store)
-                    .task { await store.poll() }
+                    .task {
+                        MarketplaceBackgroundRefresh.shared.attach(store)
+                        await store.refreshForActivation()
+                        await store.poll()
+                    }
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase == .active {
+                            MarketplaceBackgroundRefresh.shared.attach(store)
+                            Task { await store.refreshForActivation() }
+                        } else if phase == .background {
+                            MarketplaceBackgroundRefresh.shared.scheduleNextRefresh()
+                        }
+                    }
             } else {
                 MarketPage(title: nil) {
                     MarketWordmark()
