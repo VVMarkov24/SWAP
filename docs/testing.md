@@ -7,7 +7,7 @@
 | UI, end to end | `SwapUITests/SwapFlowTests.swift` | **6** | `make test-ui` |
 | Build | Unsigned simulator build | — | `make build` |
 
-CI (GitHub Actions) runs the engine tests and the app build on every push and pull request. UI tests run locally because simulator boot times make them slow and flaky on hosted runners.
+GitHub Actions runs the service typechecks plus API and verifier tests on Ubuntu, and `make test-core` plus `make eval-ai` on macOS for every pull request and push to `main`. Contracts currently has no test script, so CI typechecks it. CI does not build the iOS app or run UI tests because hosted simulator availability is not guaranteed. Locally, `make build` defaults to the installed **iPhone 17 Pro** simulator; override it with `make build SIMULATOR="Device Name"`. `make test-ui` remains a local simulator check.
 
 ## UI flows
 
