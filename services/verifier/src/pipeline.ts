@@ -140,7 +140,7 @@ export class ClaudeValuationProvider implements ValuationProvider {
 
     if (cfg.disabled) {
       return {
-        result: { ...needsInfo([], "Automatic checking is switched off right now. The listing will be checked manually."), model: "disabled" },
+        result: { ...needsInfo([], "An estimate is unavailable because automatic checks are switched off. Try again later or edit the listing."), model: "disabled" },
         cacheHit: false,
       };
     }
@@ -253,7 +253,7 @@ export class ClaudeValuationProvider implements ValuationProvider {
     if (vision.kind === "refusal") {
       return needsInfo(
         ["We couldn't check this listing automatically. Please make sure the photos show only the item you are offering."],
-        "The automatic check declined to assess these photos; the listing needs a manual review.",
+        "We couldn't estimate this listing from these photos. Try again later or edit the listing and resubmit.",
       );
     }
     if (vision.kind === "invalid") {

@@ -97,6 +97,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error(`Invalid environment:\n${lines.join("\n")}`);
   }
   const e = parsed.data;
+  if (env.NODE_ENV === "production" && e.VALUATION_PROVIDER !== "verifier") {
+    throw new Error("VALUATION_PROVIDER=verifier is required when NODE_ENV=production; mock valuation is only available outside production.");
+  }
   const custodyPilot = env.SWAP_CUSTODY_PILOT?.trim()
     ? custodyPilotSchema.parse(JSON.parse(env.SWAP_CUSTODY_PILOT)) : undefined;
   if (custodyPilot && e.SWAP_ADMIN_TRADER_IDS.length === 0) throw new Error("SWAP_CUSTODY_PILOT requires configured SWAP_ADMIN_TRADER_IDS operators.");

@@ -23,6 +23,10 @@ describe("API with real verifier pipeline and offline model replay", () => {
   it("requires credentials for real verification and keeps mock startup offline", () => {
     expect(() => loadConfig({ VALUATION_PROVIDER: "verifier" })).toThrow(/ANTHROPIC_API_KEY/);
     expect(loadConfig({}).valuation.timeoutMs).toBe(60_000);
+    expect(loadConfig({}).valuationProvider).toBe("mock");
+    expect(() => loadConfig({ NODE_ENV: "production" })).toThrow(/VALUATION_PROVIDER=verifier.*NODE_ENV=production/);
+    expect(() => loadConfig({ NODE_ENV: "production", VALUATION_PROVIDER: "mock" })).toThrow(/VALUATION_PROVIDER=verifier.*NODE_ENV=production/);
+    expect(loadConfig({ NODE_ENV: "production", VALUATION_PROVIDER: "verifier", ANTHROPIC_API_KEY: "offline-replay" }).valuationProvider).toBe("verifier");
     const config = loadConfig({ VALUATION_PROVIDER: "verifier", ANTHROPIC_API_KEY: "offline-replay" });
     expect(config.valuation.timeoutMs).toBeGreaterThan(config.verifier!.config.timeouts.deadlineMs);
     expect(config.verifier!.config.media.root).toBe(resolve(config.uploadDir));
