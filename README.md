@@ -43,21 +43,51 @@ flowchart LR
 Nobody here can swap directly. SWAP finds the loop, everyone accepts, and each person walks away with something they wanted.
 
 1. **Offer one item.** Snap a photo; on-device AI drafts the listing, you confirm the facts.
-2. **Mark what you'd take.** Tap "I'd take this" on real listings, or describe it in plain words.
+2. **Mark what you'd take.** Add real listings to your picks, or describe it in plain words.
 3. **Find my swap.** An exact solver finds loops of 2–5 people where everyone gets something they picked.
 4. **Everyone decides.** Nothing is reserved until *every* person in the loop accepts.
 5. **Hand over.** Each receiver confirms with the giver's 4-digit code. **Swapped.**
 
 ## Screenshots
 
+### Shared marketplace
+
+Captured in the iOS 26 simulator against a local API. The other traders are seeded **test participants**, labelled as such in the app, and the local API uses mock valuations, so estimates read “Demo estimate”.
+
 <table>
   <tr>
-    <td align="center"><img src="docs/assets/screenshots/loop-line-marketplace.png" width="260"><br><sub>Loop Line · confirmed marketplace swap</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/loop-line-dark.png" width="260"><br><sub>Loop Line · dark mode</sub></td>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/marketplace-home.png" width="190" alt="Home: your loop is ready, and it is your turn"><br><sub>Home: your loop is ready, and it is your turn</sub></td>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/marketplace-wants.png" width="190" alt="Wants: search, then add items to your picks"><br><sub>Wants: search, then add items to your picks</sub></td>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/marketplace-item-estimate.png" width="190" alt="Item details with the estimate and its source"><br><sub>Item details with the estimate and its source</sub></td>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/marketplace-report-block.png" width="190" alt="Report a listing or trader, or block one"><br><sub>Report a listing or trader, or block one</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/marketplace-delivery.png" width="190" alt="Review delivery terms before accepting"><br><sub>Review delivery terms before accepting</sub></td>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/marketplace-activity.png" width="190" alt="Activity: notifications for your swaps and estimates"><br><sub>Activity: notifications for your swaps and estimates</sub></td>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/marketplace-home-dark.png" width="190" alt="Home in dark mode"><br><sub>Home in dark mode</sub></td>
   </tr>
 </table>
 
-[More app screenshots](docs/assets/screenshots) · [Design system and logo assets](docs/design-system.md)
+### Practice mode
+
+No server, no account: a built-in community of labelled test participants, so you can walk through a whole swap. The banner at the top of each screen says so.
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/practice-onboarding.png" width="190" alt="Try a practice swap with no account"><br><sub>Try a practice swap with no account</sub></td>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/practice-home.png" width="190" alt="Home once your item and picks are ready"><br><sub>Home once your item and picks are ready</sub></td>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/practice-wants.png" width="190" alt="Wants: suggestions from the practice community"><br><sub>Wants: suggestions from the practice community</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/practice-proposal.png" width="190" alt="A five-person loop proposal"><br><sub>A five-person loop proposal</sub></td>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/practice-handover.png" width="190" alt="Handover: give with your code, get with theirs"><br><sub>Handover: give with your code, get with theirs</sub></td>
+    <td align="center" valign="top"><img src="docs/assets/screenshots/practice-completed.png" width="190" alt="Swapped"><br><sub>Swapped</sub></td>
+  </tr>
+</table>
+
+Photo drafting needs a real iPhone, because Vision is unavailable in the simulator, so it is not shown here.
+
+[Design system and logo assets](docs/design-system.md)
 
 ## Features
 
@@ -96,7 +126,9 @@ Want to see the 5-person loop right away? Follow the **[2-minute demo script](do
 
 The iOS app’s **Join a marketplace** flow connects to the shared API. In marketplace mode, **My item** handles media, verification, valuation review and owner approval. **Wants**, **Swaps**, and the Loop Line **Home** screen use server state. Wants is the place to find items.
 
-In **Wants**, describe what you’d take or tap an example search, then choose **Suggest items**. Only matching published items appear. **Search more items** loads another page and repeats the search. Add any suggestions you’d accept, then tap **Save wants** to update your offer’s picks.
+In **Wants**, describe what you’d take or tap an example search, then choose **Suggest items**. Only matching published items appear. Open an item to see its estimate and where it comes from, then choose **Add to picks**. Picks save to your account as you go, before you have listed anything. **Search more items** loads another page and repeats the search.
+
+**Home** leads with Wants until you have a loop. When one forms it shows what you give and get, the people in it, and whose turn it is. Review delivery terms before accepting. Item details also have a menu to report a listing or trader, or block one.
 
 **Mystery gift** reveals an eligible item at a similar estimated value to your published offer. Review it before adding and saving it. Open any item’s details to see its estimate or use **Report estimate** to send a reason and optional suggested value for review.
 
