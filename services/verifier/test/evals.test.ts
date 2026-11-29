@@ -200,6 +200,7 @@ describe("eval fixtures (offline replay)", () => {
 
     const r2 = await run(new ReplayLlm({ vision: [msg([], "refusal")] }), submission({ listingId: "L8c" }));
     expect(r2.status).toBe("needs_more_info");
+    expect(r2.reasoning).toMatch(/couldn't estimate this listing.*Try again later or edit the listing and resubmit/);
   });
 
   it("E9 budget exhausted before the first call -> needs_more_info, nothing spent", async () => {
@@ -281,6 +282,7 @@ describe("factory", () => {
     const r = await run(llm, submission(), { VERIFIER_DISABLED: "1" });
     expect(r.status).toBe("needs_more_info");
     expect(r.model).toBe("disabled");
+    expect(r.reasoning).toMatch(/estimate is unavailable.*Try again later or edit the listing/);
     expect(llm.count()).toBe(0);
   });
 });
