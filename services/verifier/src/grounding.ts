@@ -189,15 +189,16 @@ export function identTokens(model: string | undefined): string[] {
 const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9Ѐ-ӿ]/g, "");
 
 function findIdentifier(parts: Array<{ value: string; start: number; end: number }>, token: string) {
-  const joinedFamily = token === "playstation5" ? ["playstation", "5"] : token === "iphone15" ? ["iphone", "15"] : undefined;
+  const iphoneFamily = token.match(/^iphone(\d{2,})$/u);
+  const joinedFamily = token === "playstation5" ? ["playstation", "5"] : iphoneFamily ? ["iphone", iphoneFamily[1]!] : undefined;
   if (joinedFamily) {
-    const alias = token === "playstation5" ? "ps5" : "iphone15";
+    const alias = token === "playstation5" ? "ps5" : token;
     const aliasIndex = parts.findIndex((p) => p.value === alias);
     if (aliasIndex >= 0) return { index: aliasIndex, endIndex: aliasIndex };
     const index = parts.findIndex((p, i) => p.value === joinedFamily[0] && parts[i + 1]?.value === joinedFamily[1]);
     return index >= 0 ? { index, endIndex: index + 1 } : undefined;
   }
-    if (/^\d+$/u.test(token)) {
+  if (/^\d+$/u.test(token)) {
     const index = parts.findIndex((p) => p.value === token);
     return index >= 0 ? { index, endIndex: index } : undefined;
   }
