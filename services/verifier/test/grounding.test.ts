@@ -57,6 +57,87 @@ describe("web price evidence grounding", () => {
     expect(unrelatedMention.rejected[0]?.reason).toBe("different_product");
   });
 
+  it("keeps named product variants distinct in both directions", () => {
+    const verify = (model: string, title: string, quote: string) => verifyOffers(
+      report([offer({ quote, price: Number(quote.match(/(\d+) EUR/)?.[1] ?? 349) })]),
+      new Map([["shop.example/headphones", { title, texts: [quote] }]]),
+      { ...ctx, model },
+    );
+    const cases = [
+      ["iPhone 15 Pro", "Apple iPhone 15 128GB", "Apple iPhone 15 128GB. 699 EUR.", false],
+      ["iPhone 15", "Apple iPhone 15 Pro 128GB", "Apple iPhone 15 Pro 128GB. 899 EUR.", false],
+      ["PS5 Digital", "PlayStation 5", "PlayStation 5. 499 EUR.", false],
+      ["PS5 Digital", "PlayStation 5 Digital Edition", "PlayStation 5 Digital Edition. 399 EUR.", true],
+      ["PlayStation 5 Digital", "PS5 Digital Edition", "PS5 Digital Edition. 399 EUR.", true],
+      ["PlayStation 5 Digital", "PlayStation 5 Digital Edition", "PlayStation 5 Digital Edition. 399 EUR.", true],
+      ["PS5 Digital", "PlayStation 5 Pro", "PlayStation 5 Pro. 799 EUR.", false],
+      ["PS5 Pro", "PlayStation 5 Pro", "PlayStation 5 Pro. 799 EUR.", true],
+      ["PS5 Pro", "PlayStation 5 Digital Edition", "PlayStation 5 Digital Edition. 399 EUR.", false],
+      ["PS5", "PlayStation 5 Digital Edition", "PlayStation 5 Digital Edition. 399 EUR.", false],
+      ["PS5 Pro", "PlayStation 5", "PlayStation 5. 499 EUR.", false],
+      ["PS5", "PlayStation 5 Pro", "PlayStation 5 Pro. 799 EUR.", false],
+      ["iPhone 15", "Apple iPhone 15 128GB", "Apple iPhone 15 128GB. 699 EUR. Also see iPhone 15 Pro.", true],
+      ["PS5 Slim", "Sony PlayStation 5 Slim 1TB Digital Edition", "Sony PlayStation 5 Slim 1TB Digital Edition. 399 EUR.", false],
+      ["PS5 Slim Digital", "Sony PlayStation 5 1TB Slim Digital Edition", "Sony PlayStation 5 1TB Slim Digital Edition. 399 EUR.", true],
+      ["iPhone 15", "Apple iPhone 15 128 GB Pro", "Apple iPhone 15 128 GB Pro. 699 EUR.", false],
+      ["AirPods Pro", "Apple AirPods Pro", "Apple AirPods Pro. 399 EUR.", true],
+      ["AirPods", "Apple AirPods Pro", "Apple AirPods Pro. 399 EUR.", false],
+      ["iPad Air", "Apple iPad Air", "Apple iPad Air. 399 EUR.", true],
+      ["MacBook Pro M3", "Apple MacBook Pro M3", "Apple MacBook Pro M3. 399 EUR.", true],
+      ["iPhone 15 Про", "Apple iPhone 15 Pro", "Apple iPhone 15 Pro. 899 EUR.", true],
+      ["iPhone 15", "Apple iPhone 15 Pro", "Apple iPhone 15 128GB. 699 EUR.", false],
+    ] as const;
+
+    for (const [model, title, quote, accepted] of cases) {
+      const result = verify(model, title, quote);
+      expect(result.accepted.length > 0, `${model} against ${title}`).toBe(accepted);
+      if (!accepted) expect(result.rejected[0]?.reason, `${model} against ${title}`).toBe("different_product");
+    }
+  });
+
+  it("continues matching model codes such as WH-1000XM5", () => {
+    const quote = "Sony WH-1000XM5 wireless headphones. 349 EUR.";
+    const result = verifyOffers(report([offer({ quote })]),
+      new Map([["shop.example/headphones", { title: "Sony WH-1000XM5 headphones", texts: [quote] }]]), ctx);
+    expect(result.accepted).toHaveLength(1);
+  });
+
+  it("rejects title and price-quote variant conflicts in both directions", () => {
+    const cases = [
+      ["iPhone 15", "Apple iPhone 15", "Apple iPhone 15 Pro. 899 EUR."],
+      ["iPhone 15 Pro", "Apple iPhone 15 Pro", "Apple iPhone 15. 699 EUR."],
+    ] as const;
+    for (const [model, title, quote] of cases) {
+      const result = verifyOffers(report([offer({ quote, price: Number(quote.match(/(\d+) EUR/)?.[1]) })]),
+        new Map([["shop.example/headphones", { title, texts: [quote] }]]), { ...ctx, model });
+      expect(result.accepted, `${title} / ${quote}`).toEqual([]);
+      expect(result.rejected[0]?.reason).toBe("different_product");
+    }
+  });
+
+  it("does not treat a larger number as a product identity or price-only mention", () => {
+    const wrongProduct = "Apple iPhone 115 Pro. 399 EUR.";
+    const rejected = verifyOffers(report([offer({ quote: wrongProduct, price: 399 })]),
+      new Map([["shop.example/headphones", { title: "Apple iPhone 115 Pro", texts: [wrongProduct] }]]),
+      { ...ctx, model: "iPhone 15 Pro" });
+    expect(rejected.accepted).toEqual([]);
+    expect(rejected.rejected[0]?.reason).toBe("different_product");
+
+    const priceOnly = "115 EUR";
+    const accepted = verifyOffers(report([offer({ quote: priceOnly, price: 115 })]),
+      new Map([["shop.example/headphones", { title: "Apple iPhone 15 Pro", texts: [priceOnly] }]]),
+      { ...ctx, model: "iPhone 15 Pro" });
+    expect(accepted.accepted).toHaveLength(1);
+  });
+
+  it("uses quote details when a product title omits a numeric storage variant", () => {
+    const quote = "Phone X100 256GB. 349 EUR.";
+    const result = verifyOffers(report([offer({ quote })]),
+      new Map([["shop.example/headphones", { title: "Phone X100", texts: [quote] }]]),
+      { ...ctx, model: "X100 256GB" });
+    expect(result.accepted).toHaveLength(1);
+  });
+
   it("accepts an exact model variant in the quoted product", () => {
     const variant = "Phone X100 256GB. 349 EUR.";
     const result = verifyOffers(report([offer({
@@ -166,5 +247,16 @@ describe("web price evidence grounding", () => {
       texts: ["Phone X100 128GB. 349 EUR."],
     }]]), { ...ctx, model: "X100 256GB" });
     expect(wrongVariant.launchPrice).toBeUndefined();
+
+    const namedWrongVariant = verifyOffers(report([], {
+      url,
+      price: 699,
+      currency: "EUR",
+      quote: "Apple iPhone 15 128GB. 699 EUR.",
+    }), new Map([["shop.example/headphones", {
+      title: "Apple iPhone 15 128GB",
+      texts: ["Apple iPhone 15 128GB. 699 EUR."],
+    }]]), { ...ctx, model: "iPhone 15 Pro" });
+    expect(namedWrongVariant.launchPrice).toBeUndefined();
   });
 });

@@ -132,22 +132,133 @@ function hasNonComparableTerms(quote: string): boolean {
   return /(?<![\p{L}\p{N}_])(?:deposit|rental|rent|hire|monthly|weekly|daily|per\s+(?:month|week|day)|used|second[ -]hand|pre[ -]owned|refurb(?:ished)?|installments?|down\s+payment|втора\s+употреба|употребяван(?:а|о|и)?|под\s+наем|месечн(?:а|и|о)?\s+вноск(?:а|и)?|на\s+месец|месец|депозит|капаро)(?![\p{L}\p{N}_])|\/\s*(?:month|week|day|месец|седмица|ден)(?![\p{L}\p{N}_])/iu.test(quote);
 }
 
-/** Model-code-like tokens ("WH-1000XM5" -> "wh1000xm5") used to check an offer is the same product. */
+const VARIANT_ALIASES = new Map([
+  ["pro", "pro"], ["про", "pro"], ["max", "max"], ["макс", "max"],
+  ["plus", "plus"], ["плюс", "plus"], ["ultra", "ultra"], ["ултра", "ultra"],
+  ["mini", "mini"], ["мини", "mini"], ["lite", "lite"], ["лайт", "lite"],
+  ["slim", "slim"], ["слим", "slim"], ["digital", "digital"], ["дигитален", "digital"],
+  ["дигитална", "digital"], ["дигитално", "digital"], ["дигитални", "digital"],
+  ["se", "se"], ["air", "air"], ["еър", "air"], ["xl", "xl"],
+]);
+
+function canonicalVariant(token: string): string | undefined {
+  return VARIANT_ALIASES.get(token);
+}
+
+function lexemes(text: string): Array<{ value: string; start: number; end: number }> {
+  const normalized = text.normalize("NFKC").toLowerCase();
+  return [...normalized.matchAll(/[\p{L}\p{N}]+/gu)].map((match) => ({
+    value: match[0], start: match.index!, end: match.index! + match[0].length,
+  }));
+}
+
+/** Model identifiers plus exact product-variant words ("WH-1000XM5" -> "wh1000xm5"). */
 export function identTokens(model: string | undefined): string[] {
   if (!model) return [];
-  return model
-    .split(/[\s/]+/)
-    .map((t) => t.toLowerCase().replace(/[^a-z0-9Ѐ-ӿ]/g, ""))
-    .filter((t) => t.length >= 2 && /\d/.test(t));
+  const modelLexemes = lexemes(model);
+  const parts = modelLexemes.map((part) => part.value);
+  const tokens: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (part === "ps5" || (part === "playstation" && parts[i + 1] === "5")) {
+      tokens.push("playstation5");
+      if (part === "playstation") i++;
+    } else if (part === "iphone" && /^\d{2,}$/u.test(parts[i + 1] ?? "")) {
+      tokens.push(`iphone${parts[++i]}`);
+    } else if (/^[a-z]{1,4}$/u.test(part) && /\d/u.test(parts[i + 1] ?? "")
+      && /^[-‐‑–—]$/u.test(model.normalize("NFKC").slice(modelLexemes[i]!.end, modelLexemes[i + 1]!.start))) {
+      tokens.push(`${part}${parts[++i]}`);
+    } else {
+      const token = canonicalVariant(part) ?? part;
+      if (token.length >= 2 && (/\d/.test(token) || VARIANT_ALIASES.has(token))) tokens.push(token);
+    }
+  }
+  const hasModelCode = tokens.some((token) => /\d/u.test(token));
+  if (!hasModelCode) {
+    for (const part of parts) if (!canonicalVariant(part) && part.length >= 3) tokens.push(part);
+  } else {
+    // Preserve a digitless product-family word when it anchors a named variant,
+    // such as MacBook Pro M3, without requiring unrelated brand names.
+    for (let i = 1; i < parts.length; i++) {
+      if (canonicalVariant(parts[i]!) && !/\d/u.test(parts[i - 1]!)) tokens.push(parts[i - 1]!);
+    }
+  }
+  return [...new Set(tokens)];
 }
 
 const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9Ѐ-ӿ]/g, "");
 
+function findIdentifier(parts: Array<{ value: string; start: number; end: number }>, token: string) {
+  const joinedFamily = token === "playstation5" ? ["playstation", "5"] : token === "iphone15" ? ["iphone", "15"] : undefined;
+  if (joinedFamily) {
+    const alias = token === "playstation5" ? "ps5" : "iphone15";
+    const aliasIndex = parts.findIndex((p) => p.value === alias);
+    if (aliasIndex >= 0) return { index: aliasIndex, endIndex: aliasIndex };
+    const index = parts.findIndex((p, i) => p.value === joinedFamily[0] && parts[i + 1]?.value === joinedFamily[1]);
+    return index >= 0 ? { index, endIndex: index + 1 } : undefined;
+  }
+    if (/^\d+$/u.test(token)) {
+    const index = parts.findIndex((p) => p.value === token);
+    return index >= 0 ? { index, endIndex: index } : undefined;
+  }
+  for (let start = 0; start < parts.length; start++) {
+    let joined = "";
+    for (let end = start; end < Math.min(parts.length, start + 3); end++) {
+      joined += parts[end]!.value;
+      if (joined === token) return { index: start, endIndex: end };
+      if (!token.startsWith(joined)) break;
+    }
+  }
+  return undefined;
+}
+
 function identifiesModel(tokens: string[], quote: string, sourceTitle?: string): boolean {
   if (!tokens.length) return true;
-  const quoteText = compact(quote);
-  const titleText = compact(sourceTitle ?? "");
-  return tokens.every((token) => quoteText.includes(token)) || tokens.every((token) => titleText.includes(token));
+  const requiredVariants = new Set(tokens.map(canonicalVariant).filter((v): v is string => Boolean(v)));
+  const identifiers = tokens.filter((token) => !canonicalVariant(token));
+  const inspect = (source: string) => {
+    const parts = lexemes(source);
+    const matches = identifiers.map((token) => findIdentifier(parts, token));
+    const anchor = matches.filter((match): match is NonNullable<typeof match> => match !== undefined)
+      .sort((a, b) => a.index - b.index)[0];
+    const localVariants = new Set<string>();
+    if (anchor) {
+      const anchorEnd = parts[anchor.endIndex]!.end;
+      for (const part of parts.slice(anchor.endIndex + 1, anchor.endIndex + 9)) {
+        const between = source.normalize("NFKC").slice(anchorEnd, part.start);
+        if (/[.!?;\n]/u.test(between)) break;
+        if (/^(?:also|see|available|compatible|accessories|аксесоар|също|виж)$/iu.test(part.value)) break;
+        const variant = canonicalVariant(part.value);
+        if (variant) localVariants.add(variant);
+      }
+    }
+    return {
+      hasFamily: Boolean(anchor),
+      hasAll: matches.every((match) => match !== undefined) && [...requiredVariants].every((v) => localVariants.has(v)),
+      localVariants,
+    };
+  };
+
+  const quoteInfo = inspect(quote);
+  const titleInfo = inspect(sourceTitle ?? "");
+  const titleCompact = compact(sourceTitle ?? "");
+  // Catch adjacent revisions of long alphanumeric model codes (e.g. XM4 vs XM5).
+  const conflictingCodeRevision = identifiers.some((token) => /^[a-z]+\d+[a-z]*\d+$/u.test(token)
+    && token.length >= 8 && titleCompact.includes(token.slice(0, -1)) && !titleCompact.includes(token));
+  if (conflictingCodeRevision) return false;
+
+  // If both title and price-bearing quote name the family, their primary variant
+  // mentions must agree. Later recommendation mentions remain outside the local window.
+  if (titleInfo.hasFamily && quoteInfo.hasFamily) {
+    const titleVariants = [...titleInfo.localVariants].sort().join("|");
+    const quoteVariants = [...quoteInfo.localVariants].sort().join("|");
+    if (titleVariants !== quoteVariants && (titleVariants || quoteVariants)) return false;
+  }
+  if (titleInfo.hasFamily && [...titleInfo.localVariants].some((v) => !requiredVariants.has(v))) return false;
+  if (quoteInfo.hasFamily && [...quoteInfo.localVariants].some((v) => !requiredVariants.has(v))) return false;
+  // Either title or quote may supply omitted details (such as storage capacity),
+  // but a title alone can validate a price-only quote when it names the full model.
+  return titleInfo.hasAll || quoteInfo.hasAll;
 }
 
 export type GroundedOffer = { url: string; title: string; amount: number; originalAmount: number; originalCurrency: string; retrievedAt: string; domain: string };
