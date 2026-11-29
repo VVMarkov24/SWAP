@@ -138,6 +138,32 @@ private struct MarketplaceSession: View {
                     Text("Join the loop")
                         .font(.rounded(42, .heavy, relativeTo: .largeTitle))
                         .accessibilityAddTraits(.isHeader)
+                    if store.accountDeletion?.status == "pending" {
+                        MarketCard {
+                            MarketHeading(title: "Account deletion pending")
+                            Text("We’re resolving your remaining deliveries. Your deletion request is saved on this device.")
+                                .foregroundStyle(Color.stone)
+                            if let failure { Text(failure).foregroundStyle(Color.clay) }
+                            Button(connecting ? "Checking…" : "Check deletion status") {
+                                connecting = true
+                                failure = nil
+                                Task {
+                                    defer { connecting = false }
+                                    do { try await store.refreshDeletionStatus() }
+                                    catch { failure = error.localizedDescription }
+                                }
+                            }
+                            .buttonStyle(FirstRunButtonStyle())
+                            .disabled(restoring || connecting)
+                        }
+                    } else {
+                    if store.accountDeletion?.status == "completed" {
+                        MarketCard {
+                            MarketHeading(title: "Account deleted")
+                            Text("Your account has been deleted. You can create a new account when you’re ready.")
+                                .foregroundStyle(Color.stone)
+                        }
+                    }
                     MarketCard {
                         MarketHeading(title: "What should traders call you?")
                         Text("This name appears beside your items and swaps.")
@@ -152,6 +178,7 @@ private struct MarketplaceSession: View {
                         }
                         .buttonStyle(FirstRunButtonStyle())
                         .disabled(restoring || connecting || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 40)
+                    }
                     }
                     Button("Back", action: exit)
                         .buttonStyle(FirstRunButtonStyle(kind: .secondary))

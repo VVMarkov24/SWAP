@@ -13,9 +13,10 @@ struct MarketplaceSwaps: View {
             }
             if current.isEmpty {
                 MarketCard {
+                    let deleting = store.accountDeletion?.status == "pending"
                     let needsMoreTraders = store.offers.contains { $0.status == "open" && $0.size == 2 }
-                    MarketHeading(title: needsMoreTraders ? "More traders needed" : "No offers yet")
-                    Text(needsMoreTraders
+                    MarketHeading(title: deleting ? "No active deliveries" : needsMoreTraders ? "More traders needed" : "No offers yet")
+                    Text(deleting ? "Check your account deletion status in Profile." : needsMoreTraders
                          ? "Courier swaps are available for groups of three or more right now. Your item stays yours while more traders join."
                          : "Once published listings and picks form a loop, it will appear here.")
                         .foregroundStyle(Color.stone)
@@ -24,9 +25,11 @@ struct MarketplaceSwaps: View {
             ForEach(current) { offer in
                 MarketplaceOfferCard(offer: offer, showHeadline: false)
             }
+            if store.accountDeletion?.status != "pending" {
             Button("Find my swap") { navigation.run { try await store.refreshOffers() } }
                 .buttonStyle(.chunkySecondary)
                 .disabled(navigation.busy)
+            }
 
             let history = store.offers.filter { !["open", "confirmed", "handover"].contains($0.status) }
             if !history.isEmpty { MarketHeading(title: "Recent swaps") }
@@ -67,6 +70,12 @@ struct MarketplaceOfferCard: View {
     var body: some View {
         if let presentation = offerPresentation {
             VStack(alignment: .leading, spacing: 16) {
+                if store.accountDeletion?.status != "pending" {
+                    HStack {
+                        Spacer()
+                        MarketplaceSafetyMenu(listingID: offer.you.receives.id, listingTitle: offer.you.receives.title, traders: offer.participants.map(\.trader))
+                    }
+                }
                 if showHeadline {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(headline).font(.rounded(40, .heavy, relativeTo: .largeTitle)).tracking(-1.2)
