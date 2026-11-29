@@ -18,9 +18,20 @@ struct MarketplaceEstimate: Codable, Sendable {
     let confidence: String?
     let isEstimate: Bool?
     let note: String?
+    let basis: String?
+    let sourceCount: Int?
 
     var formatted: String {
         "\(low.formatted(.number.precision(.fractionLength(0...2))))–\(high.formatted(.number.precision(.fractionLength(0...2)))) \(currency)"
+    }
+
+    var basisSummary: String {
+        switch basis ?? "unknown" {
+        case "shop_prices": "From \(sourceCount ?? 0) shop prices"
+        case "seller_price": "Based on seller’s price (not verified)"
+        case "mock": "Demo estimate"
+        default: "Estimate basis unavailable"
+        }
     }
 }
 

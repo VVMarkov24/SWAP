@@ -458,9 +458,12 @@ private struct MarketplaceEstimateLine: View {
     let listing: MarketplaceListing
 
     var body: some View {
-        Text(listing.estimatedValue.map { "Estimated \($0.formatted)" } ?? "Estimate unavailable")
-            .font(.footnote).foregroundStyle(Color.stone)
-            .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(listing.estimatedValue.map { "Estimated \($0.formatted)" } ?? "Estimate unavailable")
+            if let value = listing.estimatedValue { Text(value.basisSummary).font(.caption) }
+        }
+        .font(.footnote).foregroundStyle(Color.stone)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
