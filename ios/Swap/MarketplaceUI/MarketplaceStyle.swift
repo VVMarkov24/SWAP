@@ -26,6 +26,13 @@ struct MarketPage<Content: View>: View {
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity)
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Color.bone
+                .frame(height: 1)
+                .background(Color.bone.ignoresSafeArea(edges: .top))
+                .accessibilityHidden(true)
+        }
+        .scrollClipDisabled(false)
         .scrollDismissesKeyboard(.interactively)
         .background(Color.bone.ignoresSafeArea())
         .foregroundStyle(Color.ink)

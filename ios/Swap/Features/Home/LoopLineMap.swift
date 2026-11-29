@@ -126,14 +126,17 @@ struct LoopLineMap: View {
     var travelling: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var drawn: CGFloat = 0
     @State private var appeared = false
 
     private let track = LoopTrack()
     private let inset = EdgeInsets(top: 22, leading: 34, bottom: 26, trailing: 30)
 
+    private var usesParticipantList: Bool { stations.count > 3 || dynamicTypeSize.isAccessibilitySize }
+
     var body: some View {
-        VStack(spacing: stations.count > 3 ? 14 : 0) {
+        VStack(spacing: usesParticipantList ? 14 : 0) {
             GeometryReader { geo in
                 let rect = LoopTrack.inner(geo.size, inset)
                 let fractions = TrackLayout.fractions(track, count: stations.count, rect: rect)
@@ -147,7 +150,7 @@ struct LoopLineMap: View {
                     ForEach(Array(stations.enumerated()), id: \.element.id) { index, station in
                         let f = fractions[index]
                         Group {
-                            if stations.count > 3 {
+                            if usesParticipantList {
                                 stationMarker(station)
                             } else {
                                 StationView(station: station, side: TrackLayout.side(index, count: stations.count))
@@ -162,9 +165,9 @@ struct LoopLineMap: View {
                     }
                 }
             }
-            .frame(height: stations.count > 3 ? 142 : 194)
+            .frame(height: usesParticipantList ? 142 : 194)
 
-            if stations.count > 3 {
+            if usesParticipantList {
                 participantList
             }
         }
@@ -177,8 +180,8 @@ struct LoopLineMap: View {
                 appeared = true
             }
         }
-        .accessibilityElement(children: stations.count > 3 ? .contain : .ignore)
-        .accessibilityLabel(stations.count > 3 ? "Trade order for loop of \(stations.count) people" : accessibilitySummary)
+        .accessibilityElement(children: usesParticipantList ? .contain : .ignore)
+        .accessibilityLabel(usesParticipantList ? "Trade order for loop of \(stations.count) people" : accessibilitySummary)
     }
 
     private var drawSeconds: Double {
@@ -259,10 +262,12 @@ struct LoopLineMap: View {
                         Text(station.name)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color.ink)
+                            .fixedSize(horizontal: false, vertical: true)
                         if station.isTest {
                             Text("Test participant")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(Color.stone)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Text(giveDescription(for: station, at: index))
                             .font(.footnote)

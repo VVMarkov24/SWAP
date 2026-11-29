@@ -147,7 +147,7 @@ struct SwapTicket: View {
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(spacing: Space.s) {
                         Button("Decline", action: onDecline)
-                            .buttonStyle(.chunkySecondary)
+                            .buttonStyle(FirstRunButtonStyle(kind: .secondary))
                             .frame(maxWidth: .infinity)
                         acceptButton
                     }
@@ -164,12 +164,15 @@ struct SwapTicket: View {
                     .foregroundStyle(Color.stone)
             case .confirmed, .handover:
                 Button(action: onOpen) {
-                    Label(openTitle, systemImage: "arrow.right").labelStyle(.titleAndIcon)
+                    HStack(spacing: Space.s) {
+                        Text(openTitle).fixedSize(horizontal: false, vertical: true)
+                        Image(systemName: "arrow.right").accessibilityHidden(true)
+                    }
                 }
-                .buttonStyle(.chunky)
+                .buttonStyle(FirstRunButtonStyle())
             case .completed:
                 Button("Offer your next item", action: onOpen)
-                    .buttonStyle(.chunkySecondary)
+                    .buttonStyle(FirstRunButtonStyle(kind: .secondary))
             default:
                 EmptyView()
             }
@@ -203,9 +206,12 @@ struct SwapTicket: View {
 
     private var acceptButton: some View {
         Button(action: onAccept) {
-            Label(acceptTitle, systemImage: "checkmark").labelStyle(.titleAndIcon)
+            HStack(spacing: Space.s) {
+                Text(acceptTitle).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "checkmark").accessibilityHidden(true)
+            }
         }
-        .buttonStyle(.chunky)
+        .buttonStyle(FirstRunButtonStyle())
     }
 
     private var statusLine: String {
