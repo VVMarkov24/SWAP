@@ -104,8 +104,8 @@ final class MarketplaceStore {
         }
     }
 
-    /// Selects a real published item whose estimated range includes the midpoint of the
-    /// connected trader's published offer. The caller passes current saved picks to exclude.
+    /// Selects a real published item with mutually comparable value bands and at least medium confidence.
+    /// The caller passes current saved picks to exclude.
     func mysteryListing(for offer: MarketplaceListing, excluding pickedIDs: Set<String>) -> MarketplaceListing? {
         guard let trader,
               offer.owner.id == trader.id,
@@ -113,9 +113,8 @@ final class MarketplaceStore {
               let offerValue = offer.estimatedValue,
               Self.isValidValueBand(offerValue) else { return nil }
 
-        let midpoint = offerValue.low + (offerValue.high - offerValue.low) / 2
         let eligible = discover.filter {
-            Self.isMysteryEligible($0, for: offer, ownerID: trader.id, midpoint: midpoint, currency: offerValue.currency, excluding: pickedIDs)
+            Self.isMysteryEligible($0, for: offer, ownerID: trader.id, excluding: pickedIDs)
         }
         return eligible.randomElement()
     }
@@ -125,18 +124,27 @@ final class MarketplaceStore {
         _ candidate: MarketplaceListing,
         for offer: MarketplaceListing,
         ownerID: String,
-        midpoint: Double,
-        currency: String,
         excluding pickedIDs: Set<String>
     ) -> Bool {
         guard candidate.status == "published",
               candidate.owner.id != ownerID,
               candidate.id != offer.id,
               !pickedIDs.contains(candidate.id),
+              let offerValue = offer.estimatedValue,
               let value = candidate.estimatedValue,
+              hasSufficientConfidence(offerValue.confidence),
+              hasSufficientConfidence(value.confidence),
               isValidValueBand(value),
-              value.currency.caseInsensitiveCompare(currency) == .orderedSame else { return false }
-        return value.low <= midpoint && midpoint <= value.high
+              isValidValueBand(offerValue),
+              value.currency.caseInsensitiveCompare(offerValue.currency) == .orderedSame else { return false }
+        let offerMidpoint = offerValue.low + (offerValue.high - offerValue.low) / 2
+        let candidateMidpoint = value.low + (value.high - value.low) / 2
+        return value.low <= offerMidpoint && offerMidpoint <= value.high
+            && offerValue.low <= candidateMidpoint && candidateMidpoint <= offerValue.high
+    }
+
+    private static func hasSufficientConfidence(_ confidence: String?) -> Bool {
+        confidence?.lowercased() == "medium" || confidence?.lowercased() == "high"
     }
 
     private static func isValidValueBand(_ value: MarketplaceEstimate) -> Bool {

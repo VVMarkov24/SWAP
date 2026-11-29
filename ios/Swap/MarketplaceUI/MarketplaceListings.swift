@@ -58,7 +58,7 @@ private struct MarketplaceListingCard: View {
                 Text(value.formatted)
                     .font(.rounded(27, .heavy, relativeTo: .title))
                     .accessibilityLabel("Estimated value \(value.formatted)")
-                Text(value.confidence.map { "Estimated value · \($0.capitalized) confidence" } ?? "Estimated value")
+                Text("\(value.basisSummary) · \(value.confidence.map { "\($0.capitalized) confidence" } ?? "confidence unavailable")")
                     .font(.subheadline).foregroundStyle(Color.stone)
             }
 
@@ -232,6 +232,8 @@ private struct MarketplaceListingEditor: View {
                 TextField("Condition and any defects", text: $input.description, axis: .vertical)
                     .lineLimit(2...5).marketField().accessibilityIdentifier("market-item-description")
                 Text("Check any suggested details before publishing. The estimate appears when it’s ready.")
+                    .font(.footnote).foregroundStyle(Color.stone)
+                Text("When verification runs with Anthropic, your listing photos are sent to estimate value.")
                     .font(.footnote).foregroundStyle(Color.stone)
                 DisclosureGroup("More details (optional)", isExpanded: $showMoreDetails) {
                     VStack(alignment: .leading, spacing: 14) {

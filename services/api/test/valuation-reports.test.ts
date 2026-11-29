@@ -62,6 +62,8 @@ describe("estimate reports", () => {
       expect(await review).toBe(1);
       expect(valuate).toHaveBeenCalledTimes(1);
       expect(valuate.mock.calls[0]![1]).toEqual(expect.objectContaining({ bypassCache: true }));
+      expect(valuate.mock.calls[0]![0].ownerId).toBe("__swap_estimate_review__");
+      expect(valuate.mock.calls[0]![0].ownerId).not.toBe(owner.trader.id);
       expect(JSON.stringify(valuate.mock.calls[0]![0])).not.toContain("Current displayed value seems too low");
       const report = await ctx.db.selectFrom("valuation_reports").selectAll().where("id", "=", created.id).executeTakeFirstOrThrow();
       expect(report).toMatchObject({ status: "assessed", outcome: "plausible", reason: "Current displayed value seems too low." });

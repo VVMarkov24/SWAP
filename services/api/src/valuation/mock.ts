@@ -102,7 +102,9 @@ export class MockValuationProvider implements ValuationProvider {
 
     const confidence: ValuationResult["confidence"] =
       s.brand && s.model && paid !== undefined && hasVideo ? "high" : (s.brand && s.model) || paid !== undefined ? "medium" : "low";
-    const half = RANGE_HALF_WIDTH[confidence];
+    // Mock outputs are illustrative only; never present them as high-confidence evidence.
+    const safeConfidence = confidence === "high" ? "medium" : confidence;
+    const half = RANGE_HALF_WIDTH[safeConfidence];
 
     const usage = months === undefined ? "unknown usage time" : `${months} months of use`;
     const description = [
@@ -123,7 +125,7 @@ export class MockValuationProvider implements ValuationProvider {
       },
       estimatedPurchasePrice: paid === undefined ? range(newMid, 0.15, currency) : undefined,
       estimatedValue: range(mid, half, currency),
-      confidence,
+      confidence: safeConfidence,
       reasoning: `Mock estimate: ${paid === undefined ? "category price anchor" : "your stated purchase price"}, adjusted for ${usage} and ${detected.length} declared defect(s). This is an estimate, not a guarantee.`,
       detectedDefects: detected,
       mismatches: [],

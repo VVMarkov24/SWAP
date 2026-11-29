@@ -255,7 +255,11 @@ async function runReview(ctx: AppContext, job: ReviewJob): Promise<void> {
     });
     try {
       fresh = parseValuationResult(await Promise.race([
-        ctx.provider.valuate(await buildSubmission(ctx, listing), { signal: controller.signal, bypassCache: true }),
+        ctx.provider.valuate({
+          ...await buildSubmission(ctx, listing),
+          // Use a dedicated daily budget bucket so public reports cannot consume the listing owner's quota.
+          ownerId: "__swap_estimate_review__",
+        }, { signal: controller.signal, bypassCache: true }),
         timeout,
       ]));
     } finally { clearTimeout(timer); }

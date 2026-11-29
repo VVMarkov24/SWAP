@@ -1,4 +1,4 @@
-import type { DeclaredDefect, ValuationResult } from "@swap/contracts";
+import type { DeclaredDefect, MoneyRange, ValuationResult } from "@swap/contracts";
 import type { AppContext } from "../context";
 import type { ListingsTable, MediaTable } from "../db/types";
 import { getTraders, toPublicTrader, type TraderPublic } from "./traders";
@@ -6,19 +6,43 @@ import { getTraders, toPublicTrader, type TraderPublic } from "./traders";
 export type ListingRow = ListingsTable;
 
 export const ESTIMATE_NOTE =
-  "AI estimate of the item's value in its current condition. It is a range with a confidence level, not a price, a guarantee or a saving.";
+  "Estimated value in the item's current condition. This range is not a price, guarantee or saving.";
 
-export const estimateOf = (r: ListingRow) =>
+export type EstimateBasis = "shop_prices" | "seller_price" | "mock" | "unknown";
+export type EstimateInfo = { status: EstimateStatus; basis: EstimateBasis; sourceCount?: number };
+
+function estimateBasis(result: ValuationResult, row: ListingRow): Pick<EstimateInfo, "basis" | "sourceCount"> {
+  if (result.model === "mock") return { basis: "mock" };
+  const sourceCount = result.currentNewPrice?.sources.filter((source) => /^https:\/\//i.test(source.url)).length ?? 0;
+  if (sourceCount > 0) return { basis: "shop_prices", sourceCount };
+  if (row.purchase_price_amount !== null) return { basis: "seller_price" };
+  // Older successful results may not retain enough structured evidence to label their basis safely.
+  return { basis: "unknown" };
+}
+
+function displayConfidence(result: ValuationResult, basis?: EstimateBasis): ValuationResult["confidence"] {
+  return result.confidence === "high" && (result.model === "mock" || basis !== "shop_prices") ? "medium" : result.confidence;
+}
+
+function attributedRange<T extends MoneyRange & { confidence?: string | null }>(range: T | null | undefined, info?: EstimateInfo) {
+  return range ? {
+    ...range,
+    ...(info ? { basis: info.basis, sourceCount: info.sourceCount } : { basis: "unknown" as const }),
+    ...(info?.basis !== "shop_prices" && range.confidence === "high" ? { confidence: "medium" } : {}),
+  } : null;
+}
+
+export const estimateOf = (r: ListingRow, info?: EstimateInfo) =>
   r.value_low === null || r.value_high === null || r.value_currency === null
     ? null
-    : {
+    : attributedRange({
         low: r.value_low,
         high: r.value_high,
         currency: r.value_currency,
         confidence: r.value_confidence,
         isEstimate: true as const,
         note: ESTIMATE_NOTE,
-      };
+      }, info);
 
 export const mediaView = (m: MediaTable) => ({
   id: m.id,
@@ -57,8 +81,8 @@ export async function currentValuation(ctx: AppContext, r: ListingRow): Promise<
 export type EstimateStatus = "pending" | "ready" | "unavailable";
 
 /** Resolve public estimate state in batches so marketplace pages do not issue one query per card. */
-export async function estimateStatuses(ctx: AppContext, rows: ListingRow[]): Promise<Map<string, EstimateStatus>> {
-  const result = new Map<string, EstimateStatus>();
+export async function estimateStatuses(ctx: AppContext, rows: ListingRow[]): Promise<Map<string, EstimateInfo>> {
+  const result = new Map<string, EstimateInfo>();
   if (rows.length === 0) return result;
   const valuationIds = rows.flatMap((r) => r.current_valuation_id ? [r.current_valuation_id] : []);
   const [valuations, jobs] = await Promise.all([
@@ -70,23 +94,23 @@ export async function estimateStatuses(ctx: AppContext, rows: ListingRow[]): Pro
     const valuation = row.current_valuation_id ? valuationById.get(row.current_valuation_id) : undefined;
     if (valuation && valuation.listing_version === row.version) {
       const parsed = JSON.parse(valuation.result_json) as ValuationResult;
-      if (parsed.status === "ok" && parsed.estimatedValue) result.set(row.id, "ready");
-      else result.set(row.id, "unavailable");
+      if (parsed.status === "ok" && parsed.estimatedValue) result.set(row.id, { status: "ready", ...estimateBasis(parsed, row) });
+      else result.set(row.id, { status: "unavailable", basis: "unknown" });
       continue;
     }
     if (row.value_low !== null && row.value_high !== null && row.value_currency !== null) {
-      result.set(row.id, "ready");
+      result.set(row.id, { status: "ready", basis: "unknown" });
       continue;
     }
     const job = jobs.filter((j) => j.listing_id === row.id && j.listing_version === row.version)
       .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-    result.set(row.id, job?.status === "failed" || job?.status === "done" ? "unavailable" : "pending");
+    result.set(row.id, { status: job?.status === "failed" || job?.status === "done" ? "unavailable" : "pending", basis: "unknown" });
   }
   return result;
 }
 
 /** What other traders may see of a published listing. No purchase price, no valuation reasoning or sources. */
-export function publicView(r: ListingRow, owner: TraderPublic, media: MediaTable[], estimateStatus: EstimateStatus = "pending") {
+export function publicView(r: ListingRow, owner: TraderPublic, media: MediaTable[], estimateInfo: EstimateInfo = { status: "pending", basis: "unknown" }) {
   return {
     id: r.id,
     owner,
@@ -98,8 +122,8 @@ export function publicView(r: ListingRow, owner: TraderPublic, media: MediaTable
     model: r.model ?? undefined,
     usageMonths: r.usage_months ?? undefined,
     declaredDefects: parseDefects(r),
-    estimatedValue: estimateOf(r),
-    estimateStatus,
+    estimatedValue: estimateOf(r, estimateInfo),
+    estimateStatus: estimateInfo.status,
     media: media.map(mediaView),
     publishedAt: r.published_at ?? undefined,
   };
@@ -133,8 +157,8 @@ export async function ownerView(ctx: AppContext, r: ListingRow) {
           status: valuation.status,
           isEstimate: true as const,
           note: ESTIMATE_NOTE,
-          estimatedValue: valuation.estimatedValue,
-          confidence: valuation.confidence,
+          estimatedValue: attributedRange(valuation.estimatedValue ? { ...valuation.estimatedValue, confidence: displayConfidence(valuation, statuses.get(r.id)?.basis) } : undefined, statuses.get(r.id)),
+          confidence: displayConfidence(valuation, statuses.get(r.id)?.basis),
           identifiedProduct: valuation.identifiedProduct,
           currentNewPrice: valuation.currentNewPrice,
           estimatedPurchasePrice: valuation.estimatedPurchasePrice,
@@ -171,6 +195,7 @@ export async function loadSummaries(ctx: AppContext, ids: string[]): Promise<Map
     ctx.db.selectFrom("listings").selectAll().where("id", "in", uniq).execute(),
     loadMedia(ctx, uniq),
   ]);
+  const infos = await estimateStatuses(ctx, rows);
   for (const r of rows) {
     const photo = (media.get(r.id) ?? []).find((m) => m.kind === "photo");
     out.set(r.id, {
@@ -180,7 +205,7 @@ export async function loadSummaries(ctx: AppContext, ids: string[]): Promise<Map
       category: r.category,
       brand: r.brand ?? undefined,
       model: r.model ?? undefined,
-      estimatedValue: estimateOf(r),
+      estimatedValue: estimateOf(r, infos.get(r.id)),
       photoUrl: photo ? `/media/${photo.id}` : null,
     });
   }
