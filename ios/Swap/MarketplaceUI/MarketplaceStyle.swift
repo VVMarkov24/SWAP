@@ -87,8 +87,17 @@ extension View {
     func marketField() -> some View { modifier(MarketField()) }
 }
 
-func marketSticker(_ category: String, tone: Sticker.Tone = .bone, size: CGFloat = 48) -> Sticker {
-    Sticker(item: nil, symbol: (ItemCategory(rawValue: category) ?? .other).symbol, tone: tone, size: size)
+func marketSticker(_ category: String, title: String? = nil, tone: Sticker.Tone = .bone, size: CGFloat = 48) -> Sticker {
+    let titleKey = title?.lowercased() ?? ""
+    let symbol: String
+    if titleKey.contains("headphone") || titleKey.contains("earbud") {
+        symbol = "headphones"
+    } else if titleKey.contains("lamp") {
+        symbol = "lamp.desk.fill"
+    } else {
+        symbol = (ItemCategory(rawValue: category) ?? .other).symbol
+    }
+    return Sticker(item: nil, symbol: symbol, tone: tone, size: size)
 }
 
 func nonempty(_ value: String) -> String? {
@@ -101,6 +110,7 @@ struct MarketplaceThumbnail: View {
     @State private var image: UIImage?
     let path: String?
     let category: String
+    var title: String? = nil
     var tone: Sticker.Tone = .bone
     var size: CGFloat = 48
 
@@ -113,7 +123,7 @@ struct MarketplaceThumbnail: View {
                     .overlay(RoundedRectangle(cornerRadius: size * 0.28).strokeBorder(Color.ink, lineWidth: 1.5))
                     .accessibilityHidden(true)
             } else {
-                marketSticker(category, tone: tone, size: size)
+                marketSticker(category, title: title, tone: tone, size: size)
             }
         }
         .task(id: path) {

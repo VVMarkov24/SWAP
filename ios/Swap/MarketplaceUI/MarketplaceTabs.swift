@@ -5,6 +5,7 @@ import SwapCore
 final class MarketplaceNavigation {
     var tab: AppTab = .home
     var offerID: String?
+    var wantsRequest: String?
     var wantsListingID: String?
     var activity = false
     var profile = false
@@ -30,27 +31,7 @@ struct MarketplaceTabs: View {
 
     var body: some View {
         @Bindable var navigation = navigation
-        TabView(selection: $navigation.tab) {
-            Tab("Home", systemImage: "point.topleft.down.to.point.bottomright.curvepath", value: AppTab.home) {
-                MarketplaceHome()
-            }
-            Tab("Swaps", systemImage: "arrow.triangle.2.circlepath", value: AppTab.swaps) {
-                MarketplaceSwaps()
-            }
-            .badge(store.offers.filter { $0.status == "open" && $0.you.decision == "pending" }.count)
-            Tab("My item", systemImage: "shippingbox", value: AppTab.myItem) {
-                MarketplaceListings()
-            }
-            Tab("Wants", systemImage: "heart", value: AppTab.wants) {
-                MarketplaceWantsScreen()
-            }
-        }
-        .onChange(of: navigation.tab) { _, tab in
-            if tab == .discover { navigation.tab = .wants }
-        }
-        .tint(Color.emerald)
-        .environment(navigation)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        VStack(spacing: 0) {
             if let message = store.errorMessage {
                 HStack {
                     Label(message, systemImage: "exclamationmark.circle")
@@ -63,6 +44,27 @@ struct MarketplaceTabs: View {
                 .background(Color.boneDeep)
                 .foregroundStyle(Color.ink)
             }
+
+            TabView(selection: $navigation.tab) {
+                Tab("Home", systemImage: "point.topleft.down.to.point.bottomright.curvepath", value: AppTab.home) {
+                    MarketplaceHome()
+                }
+                Tab("Swaps", systemImage: "arrow.triangle.2.circlepath", value: AppTab.swaps) {
+                    MarketplaceSwaps()
+                }
+                .badge(store.offers.filter { $0.status == "open" && $0.size >= 3 && $0.delivery?.available == true && $0.you.decision == "pending" }.count)
+                Tab("My item", systemImage: "shippingbox", value: AppTab.myItem) {
+                    MarketplaceListings()
+                }
+                Tab("Wants", systemImage: "heart", value: AppTab.wants) {
+                    MarketplaceWantsScreen()
+                }
+            }
+            .onChange(of: navigation.tab) { _, tab in
+                if tab == .discover { navigation.tab = .wants }
+            }
+            .tint(Color.emerald)
+            .environment(navigation)
         }
         .sheet(isPresented: $navigation.activity) { MarketplaceActivity().environment(navigation) }
         .sheet(isPresented: Binding(
@@ -75,17 +77,9 @@ struct MarketplaceTabs: View {
             }
         }
         .sheet(isPresented: $navigation.profile) {
-            MarketPage(title: "Profile") {
-                MarketCard {
-                    MarketHeading(title: store.trader?.displayName ?? "Trader")
-                    Text(store.baseURL.absoluteString)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.stone)
-                        .textSelection(.enabled)
-                }
-                Button("Change server", action: exit).buttonStyle(.chunkySecondary)
-            }
-            .presentationDragIndicator(.visible)
+            MarketplaceProfile(exit: exit)
+                .environment(navigation)
+                .presentationDragIndicator(.visible)
         }
         .alert("SWAP", isPresented: Binding(
             get: { navigation.error != nil }, set: { if !$0 { navigation.error = nil } }
@@ -100,10 +94,11 @@ struct MarketplaceTabs: View {
 struct MarketplaceHome: View {
     @Environment(MarketplaceStore.self) private var store
     @Environment(MarketplaceNavigation.self) private var navigation
+    @State private var wantsRequest = ""
 
     private var active: MarketplaceOffer? {
         store.offers.first { ["confirmed", "handover"].contains($0.status) }
-            ?? store.offers.first { $0.status == "open" }
+            ?? store.offers.first { $0.status == "open" && $0.size >= 3 && $0.delivery?.available == true }
     }
 
     private var lastCompleted: MarketplaceOffer? {
@@ -159,51 +154,76 @@ struct MarketplaceHome: View {
     }
 
     private var journeyStep: Int {
-        guard approvalListing == nil, let item = publishedListing else { return 0 }
-        return item.wants?.likes.isEmpty == false ? 2 : 1
+        if store.accountWants.likes.isEmpty { return 0 }
+        return publishedListing == nil ? 1 : 2
     }
 
     private var noLoop: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let item = approvalListing {
-                nextStep(title: "Your estimate is ready", message: "Review the checks for \(item.title). You decide whether to publish it.", action: "Review estimate") {
-                    navigation.tab = .myItem
+        VStack(alignment: .leading, spacing: 20) {
+            if store.accountWants.likes.isEmpty {
+                Text("What would you like?")
+                    .font(.rounded(36, .heavy, relativeTo: .largeTitle))
+                    .accessibilityAddTraits(.isHeader)
+                Text("Find something you’d use. Your picks save as you go.")
+                    .foregroundStyle(Color.stone)
+                TextField("Headphones, a board game…", text: $wantsRequest)
+                    .marketField()
+                    .submitLabel(.search)
+                    .onSubmit { openWants(wantsRequest) }
+                    .accessibilityIdentifier("home-wants-request")
+                Button("Find items") { openWants(wantsRequest) }
+                    .buttonStyle(FirstRunButtonStyle())
+                ForEach(["Headphones for the bus", "A board game", "Something for my desk"], id: \.self) { example in
+                    Button { openWants(example) } label: {
+                        HStack {
+                            Text(example)
+                            Spacer(minLength: 8)
+                            Image(systemName: "arrow.up.right")
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.emerald)
+                    .accessibilityLabel("Search for \(example)")
                 }
             } else if let item = publishedListing {
-                if item.wants?.likes.isEmpty != false {
-                    nextStep(title: "Choose what you’d take", message: "Your \(item.title) is published. Open Wants to choose the items you’d accept in exchange.", action: "Choose items") {
-                        navigation.wantsListingID = item.id
-                        navigation.tab = .wants
-                    }
-                } else {
-                    nextStep(title: "Ready to find a swap", message: "Your item and picks are ready. Check Swaps for offers and review one before accepting.", action: "Find my swap") {
-                        navigation.run { try await store.refreshOffers(); navigation.tab = .swaps }
-                    }
-                }
-                MarketCard {
-                    MarketHeading(title: "Your item")
-                    Text(item.title).font(.headline)
-                    Button("Review your picks") {
-                        navigation.wantsListingID = item.id
-                        navigation.tab = .wants
-                    }
-                    .buttonStyle(FirstRunButtonStyle(kind: .secondary))
-                }
-            } else if let item = checkingListing {
-                nextStep(title: "We’re checking your item", message: "The photos and details for \(item.title) are being checked. You’ll review the estimate before it goes live.", action: "View item status") {
-                    navigation.tab = .myItem
+                nextStep(title: "Your picks are on the line", message: "SWAP is looking for a courier trade for your \(item.title). We’ll show the offer here when everyone’s picks connect.", action: "Review your picks") {
+                    navigation.tab = .wants
                 }
             } else if let item = unfinishedListing {
-                nextStep(title: item.status == "draft" ? "Finish your item" : "Your item needs attention", message: "Open My item to review \(item.title) and complete the details before publishing.", action: "Open My item") {
+                nextStep(title: "Add what you’d give", message: "Your picks are saved. Finish \(item.title) so we can look for a trade.", action: "Finish your item") {
                     navigation.tab = .myItem
                 }
             } else {
-                nextStep(title: "Start your first swap", message: "Add something you’d like to give. Then choose the items you’d take in exchange.", action: "Offer an item") {
+                nextStep(title: "You’ve found something you like", message: "Your picks are saved. Add a photo of something you’d give in exchange.", action: "Add your item") {
                     navigation.tab = .myItem
+                }
+            }
+            if let item = checkingListing {
+                MarketCard {
+                    Label("Estimating \(item.title)", systemImage: "clock")
+                    Text("You can keep choosing items while we check its value.")
+                        .font(.footnote).foregroundStyle(Color.stone)
+                }
+            }
+            ForEach(store.interests.filter { $0.count > 0 }) { interest in
+                MarketCard {
+                    Label("\(interest.count) \(interest.count == 1 ? "person picked" : "people picked") your \(interest.listing.title)", systemImage: "heart")
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Keep choosing items you’d accept. An offer appears when those picks form a courier trade.")
+                        .font(.footnote).foregroundStyle(Color.stone)
+                    Button("Find more items") { navigation.tab = .wants }
+                        .buttonStyle(FirstRunButtonStyle(kind: .secondary))
                 }
             }
             MarketplaceJourney(step: journeyStep) { tab in navigation.tab = tab }
         }
+    }
+
+    private func openWants(_ request: String) {
+        navigation.wantsRequest = nonempty(request)
+        navigation.tab = .wants
     }
 
     private func nextStep(title: String, message: String, action: String, perform: @escaping () -> Void) -> some View {
@@ -244,9 +264,9 @@ private struct MarketplaceJourney: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let step: Int
     let navigate: (AppTab) -> Void
-    private let names = ["My item", "Wants", "Swaps"]
-    private let symbols = ["shippingbox", "heart", "arrow.triangle.2.circlepath"]
-    private let destinations: [AppTab] = [.myItem, .wants, .swaps]
+    private let names = ["Wants", "My item", "Swaps"]
+    private let symbols = ["heart", "shippingbox", "arrow.triangle.2.circlepath"]
+    private let destinations: [AppTab] = [.wants, .myItem, .swaps]
 
     var body: some View {
         Group {
@@ -289,6 +309,76 @@ private struct MarketplaceJourney: View {
         .buttonStyle(.plain)
         .accessibilityLabel(names[index])
         .accessibilityHint(index == step ? "Your next step" : "Opens \(names[index])")
+    }
+}
+
+private struct MarketplaceProfile: View {
+    @Environment(MarketplaceStore.self) private var store
+    @Environment(MarketplaceNavigation.self) private var navigation
+    @Environment(\.dismiss) private var dismiss
+    @State private var contactName = ""
+    @State private var phone = ""
+    @State private var officeID = ""
+    @State private var saved = false
+    let exit: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            MarketPage(title: "Profile") {
+                MarketCard {
+                    MarketHeading(title: store.trader?.displayName ?? "Trader")
+                    Text("Your courier details are used for your deliveries.")
+                        .foregroundStyle(Color.stone)
+                }
+                MarketCard {
+                    MarketHeading(title: "Courier details")
+                    Text("Save these once. We’ll fill them in when you accept a courier trade.")
+                        .font(.subheadline).foregroundStyle(Color.stone)
+                    TextField("Full name", text: $contactName)
+                        .textContentType(.name).marketField()
+                        .accessibilityIdentifier("profile-courier-name")
+                    TextField("Phone number", text: $phone)
+                        .textContentType(.telephoneNumber).keyboardType(.phonePad).marketField()
+                        .accessibilityIdentifier("profile-courier-phone")
+                    if store.courierSettings.pickupOffices.isEmpty {
+                        Text("Pickup offices will appear when courier delivery is configured for your marketplace.")
+                            .font(.footnote).foregroundStyle(Color.stone)
+                    } else {
+                        Picker("Pickup office", selection: $officeID) {
+                            Text("Choose an office").tag("")
+                            ForEach(store.courierSettings.pickupOffices, id: \.officeId) { office in
+                                Text(office.officeName).tag(office.officeId)
+                            }
+                        }
+                        .tint(Color.emerald)
+                        .accessibilityIdentifier("profile-courier-office")
+                    }
+                    if saved { Label("Courier details saved", systemImage: "checkmark.circle").foregroundStyle(Color.emerald) }
+                    Button("Save courier details") {
+                        guard let office = store.courierSettings.pickupOffices.first(where: { $0.officeId == officeID }) else { return }
+                        navigation.run {
+                            try await store.saveCourierProfile(MarketplaceCourierProfile(contactName: contactName.trimmingCharacters(in: .whitespacesAndNewlines), phone: phone.trimmingCharacters(in: .whitespacesAndNewlines), pickupOffice: office))
+                            saved = true
+                        }
+                    }
+                    .buttonStyle(FirstRunButtonStyle())
+                    .disabled(navigation.busy || nonempty(contactName) == nil || nonempty(phone) == nil || officeID.isEmpty)
+                }
+                #if DEBUG
+                DisclosureGroup("Developer settings") {
+                    Text(store.baseURL.absoluteString).font(.footnote).textSelection(.enabled)
+                    Button("Change marketplace", action: exit).frame(minHeight: 44)
+                }
+                #endif
+            }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .onAppear {
+                guard let profile = store.courierSettings.profile else { return }
+                contactName = profile.contactName
+                phone = profile.phone
+                officeID = profile.pickupOffice.officeId
+            }
+        }
     }
 }
 

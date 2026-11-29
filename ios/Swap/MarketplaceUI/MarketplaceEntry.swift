@@ -5,68 +5,86 @@ struct MarketplaceEntry: View {
     @AppStorage("swapMarketplaceEndpoint") private var savedEndpoint = ""
     @State private var endpoint = ""
     @State private var inputError: String?
+    @State private var developerSettings = false
 
-    private var launchEndpoint: String? { UserDefaults.standard.string(forKey: "swapServerURL") }
+    private var launchEndpoint: String? {
+        #if DEBUG
+        return UserDefaults.standard.string(forKey: "swapServerURL")
+        #else
+        return nil
+        #endif
+    }
+    private var configuredEndpoint: String {
+        Bundle.main.object(forInfoDictionaryKey: "SWAPMarketplaceURL") as? String ?? ""
+    }
+    private var resolvedURL: URL? {
+        #if DEBUG
+        if let override = Self.serverURL(launchEndpoint ?? savedEndpoint) { return override }
+        #endif
+        return Self.serverURL(configuredEndpoint)
+    }
 
     var body: some View {
-        if experience == "marketplace", let url = Self.serverURL(launchEndpoint ?? savedEndpoint) {
+        if experience == "marketplace", let url = resolvedURL {
             MarketplaceSession(url: url, exit: { experience = "" })
                 .id(url)
         } else {
             MarketPage(title: nil) {
                 MarketWordmark()
-                Text("Give something. Get something you’ll use.")
+                    .onLongPressGesture(minimumDuration: 2) {
+                        #if DEBUG
+                        endpoint = launchEndpoint ?? savedEndpoint
+                        developerSettings = true
+                        #endif
+                    }
+                Text("Find something you’ll use.")
                     .font(.rounded(36, .heavy, relativeTo: .largeTitle))
                     .accessibilityAddTraits(.isHeader)
-                Text("Offer an item, choose what you’d take, and SWAP looks for a trade everyone can agree to.")
+                Text("Choose what you’d like, add something you’d give, and SWAP looks for a trade everyone can agree to.")
                     .foregroundStyle(Color.stone)
                     .fixedSize(horizontal: false, vertical: true)
-                MarketCard {
-                    MarketHeading(title: "Join your group")
-                    Text("Enter the marketplace address your organiser shared with you.")
-                        .foregroundStyle(Color.stone)
-                    Text("Marketplace address")
-                        .font(.subheadline.weight(.semibold))
-                    TextField("https://…", text: $endpoint)
-                        .keyboardType(.URL)
-                        .textContentType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .marketField()
-                        .accessibilityIdentifier("marketplace-server")
-                    if let inputError { Text(inputError).foregroundStyle(Color.clay) }
-                    Button("Connect", action: chooseMarketplace)
+                if resolvedURL != nil {
+                    Button("Find items") { experience = "marketplace" }
                         .buttonStyle(FirstRunButtonStyle())
+                } else {
+                    MarketCard {
+                        MarketHeading(title: "Your marketplace is getting ready")
+                        Text("You can explore a practice swap while your group’s marketplace is being set up.")
+                            .foregroundStyle(Color.stone)
+                    }
                 }
-                MarketCard {
-                    MarketHeading(title: "Just looking around?")
-                    Text("Try a practice swap with labelled test participants. You can join your group from Profile when you’re ready.")
-                        .foregroundStyle(Color.stone)
-                    Button("Try the offline demo") { experience = "demo" }
-                        .buttonStyle(FirstRunButtonStyle(kind: .secondary))
-                }
+                Button("Try a practice swap") { experience = "demo" }
+                    .buttonStyle(FirstRunButtonStyle(kind: .secondary))
+                Text("Practice swaps use labelled test participants.")
+                    .font(.footnote).foregroundStyle(Color.stone)
             }
             .onAppear {
-                let defaultEndpoint = savedEndpoint
-                #if targetEnvironment(simulator)
-                endpoint = defaultEndpoint.isEmpty ? "http://localhost:8787" : defaultEndpoint
-                #else
-                endpoint = defaultEndpoint
-                #endif
-                if let launchEndpoint, Self.serverURL(launchEndpoint) != nil {
-                    experience = "marketplace"
+                if let launchEndpoint, Self.serverURL(launchEndpoint) != nil { experience = "marketplace" }
+            }
+            #if DEBUG
+            .sheet(isPresented: $developerSettings) {
+                NavigationStack {
+                    MarketPage(title: "Developer settings") {
+                        TextField("Marketplace URL", text: $endpoint)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .marketField().accessibilityIdentifier("marketplace-server")
+                        if let inputError { Text(inputError).foregroundStyle(Color.clay) }
+                        Button("Connect") {
+                            guard let url = Self.serverURL(endpoint) else {
+                                inputError = "Enter a valid HTTPS marketplace address."
+                                return
+                            }
+                            savedEndpoint = url.absoluteString
+                            developerSettings = false
+                            experience = "marketplace"
+                        }
+                        .buttonStyle(FirstRunButtonStyle())
+                    }
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { developerSettings = false } } }
                 }
             }
+            #endif
         }
-    }
-
-    private func chooseMarketplace() {
-        guard let url = Self.serverURL(endpoint) else {
-            inputError = "Check the marketplace address. It should start with https://. Ask your organiser if you need the link."
-            return
-        }
-        savedEndpoint = url.absoluteString
-        experience = "marketplace"
     }
 
     private static func serverURL(_ input: String) -> URL? {
@@ -121,7 +139,7 @@ private struct MarketplaceSession: View {
                         .buttonStyle(FirstRunButtonStyle())
                         .disabled(restoring || connecting || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 40)
                     }
-                    Button("Change server", action: exit)
+                    Button("Back", action: exit)
                         .buttonStyle(FirstRunButtonStyle(kind: .secondary))
                 }
             }

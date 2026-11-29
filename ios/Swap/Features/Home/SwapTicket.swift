@@ -14,6 +14,7 @@ struct SwapTicket: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var notchY: CGFloat = 200
     @State private var landed = false
 
@@ -68,15 +69,23 @@ struct SwapTicket: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: Space.m) {
-            HStack(alignment: .top, spacing: Space.xs) {
-                side(label: isPast ? "You gave" : "You give", item: me?.gives, tone: .green, note: nil)
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 18, weight: .black))
-                    .foregroundStyle(Color.swapGreen)
-                    .frame(height: 46)
-                    .accessibilityHidden(true)
-                side(label: isPast ? "You got" : "You get", item: giver?.gives, tone: .lilac,
-                     note: giver.map { "from \($0.name)" })
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: Space.m) {
+                    side(label: isPast ? "You gave" : "You give", item: me?.gives, tone: .green, note: nil)
+                    side(label: isPast ? "You got" : "You get", item: giver?.gives, tone: .lilac,
+                         note: giver.map { "from \($0.name)" })
+                }
+            } else {
+                HStack(alignment: .top, spacing: Space.xs) {
+                    side(label: isPast ? "You gave" : "You give", item: me?.gives, tone: .green, note: nil)
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 18, weight: .black))
+                        .foregroundStyle(Color.swapGreen)
+                        .frame(height: 46)
+                        .accessibilityHidden(true)
+                    side(label: isPast ? "You got" : "You get", item: giver?.gives, tone: .lilac,
+                         note: giver.map { "from \($0.name)" })
+                }
             }
         }
         .padding(20)
@@ -90,7 +99,7 @@ struct SwapTicket: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Color.stone)
             Text(item?.title ?? "Item")
-                .font(.rounded(16, .heavy))
+                .font(.rounded(16, .heavy, relativeTo: .headline))
                 .foregroundStyle(Color.ink)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -109,36 +118,46 @@ struct SwapTicket: View {
 
     private var stub: some View {
         VStack(alignment: .leading, spacing: Space.m) {
-            HStack(spacing: 6) {
-                ForEach(stations) { s in
-                    Circle()
-                        .fill(dotFill(s.decision))
-                        .overlay(Circle().strokeBorder(Color.ink, lineWidth: 2))
-                        .frame(width: 14, height: 14)
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    statusSummary
+                    if proposal.status == .awaiting, stampText == nil {
+                        TicketCountdown(until: proposal.expiresAt)
+                    }
                 }
-                Text(statusLine)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.ink)
-                    .padding(.leading, 4)
-                    .contentTransition(.numericText())
-                Spacer(minLength: 0)
-                // Once I accepted, the stamp takes this corner; the headline says who we wait on.
-                if proposal.status == .awaiting, stampText == nil {
-                    TicketCountdown(until: proposal.expiresAt)
+            } else {
+                HStack(spacing: 6) {
+                    statusDots
+                    Text(statusLine)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.ink)
+                        .padding(.leading, 4)
+                        .contentTransition(.numericText())
+                    Spacer(minLength: 0)
+                    // Once I accepted, the stamp takes this corner; the headline says who we wait on.
+                    if proposal.status == .awaiting, stampText == nil {
+                        TicketCountdown(until: proposal.expiresAt)
+                    }
                 }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
 
             switch proposal.status {
             case .awaiting where me?.decision == .pending:
-                HStack(spacing: Space.s) {
-                    Button("Decline", action: onDecline)
-                        .buttonStyle(.chunkySecondary)
-                        .frame(width: 118)
-                    Button(action: onAccept) {
-                        Label(acceptTitle, systemImage: "checkmark").labelStyle(.titleAndIcon)
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(spacing: Space.s) {
+                        Button("Decline", action: onDecline)
+                            .buttonStyle(.chunkySecondary)
+                            .frame(maxWidth: .infinity)
+                        acceptButton
                     }
-                    .buttonStyle(.chunky)
+                } else {
+                    HStack(spacing: Space.s) {
+                        Button("Decline", action: onDecline)
+                            .buttonStyle(.chunkySecondary)
+                            .frame(width: 118)
+                        acceptButton
+                    }
                 }
                 Text(acceptMessage)
                     .font(.footnote)
@@ -158,13 +177,44 @@ struct SwapTicket: View {
         .padding(20)
     }
 
+    private var statusDots: some View {
+        HStack(spacing: 6) {
+                ForEach(stations) { s in
+                    Circle()
+                        .fill(dotFill(s.decision))
+                        .overlay(Circle().strokeBorder(Color.ink, lineWidth: 2))
+                        .frame(width: 14, height: 14)
+                }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var statusSummary: some View {
+        HStack(spacing: Space.s) {
+            Text(statusLine)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.ink)
+                .contentTransition(.numericText())
+            Spacer(minLength: 0)
+            statusDots
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var acceptButton: some View {
+        Button(action: onAccept) {
+            Label(acceptTitle, systemImage: "checkmark").labelStyle(.titleAndIcon)
+        }
+        .buttonStyle(.chunky)
+    }
+
     private var statusLine: String {
         // Short when stamped, so the stamp has the right side of the stub to itself.
         if stampText != nil { return proposal.status == .awaiting ? "\(proposal.acceptedCount) of \(proposal.size) in" : "All in" }
         return switch proposal.status {
         case .completed: "Everyone swapped"
         case .confirmed, .handover: "Everyone accepted"
-        default: "\(proposal.acceptedCount) of \(proposal.size) accepted"
+        default: me?.decision == .pending ? "Your turn" : "\(proposal.acceptedCount) of \(proposal.size) accepted"
         }
     }
 
@@ -218,21 +268,24 @@ private struct Perforation: View {
 /// Time left to decide, ticking each second.
 private struct TicketCountdown: View {
     let until: Date
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let left = max(0, Int(until.timeIntervalSince(context.date)))
-            HStack(spacing: 4) {
-                Image(systemName: "timer").font(.system(size: 12, weight: .heavy))
-                Text(String(format: "%d:%02d:%02d", left / 3600, (left % 3600) / 60, left % 60))
-                    .font(.rounded(14, .heavy))
-                    .monospacedDigit()
-            }
+            let hours = left / 3600
+            let days = hours / 24
+            let display = days > 0
+                ? "\(days) \(days == 1 ? "day" : "days") \(hours % 24) h"
+                : "\(hours) h \((left % 3600) / 60) min"
+            Text(display)
+                .font(.rounded(14, .heavy, relativeTo: .caption))
+                .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(Color.ink)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
             .background(Color.boneDeep, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(left / 3600) hours \((left % 3600) / 60) minutes left to decide")
+            .accessibilityLabel("Expires in \(days > 0 ? "\(days) \(days == 1 ? "day" : "days") and \(hours % 24) hours" : "\(hours) hours and \((left % 3600) / 60) minutes")")
+            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
         }
     }
 }

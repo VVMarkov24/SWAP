@@ -7,11 +7,17 @@ struct MarketplaceSwaps: View {
 
     var body: some View {
         MarketPage(title: "Swaps", subtitle: "Review what you give and receive before you decide.") {
-            let current = store.offers.filter { ["open", "confirmed", "handover"].contains($0.status) }
+            let current = store.offers.filter {
+                ["open", "confirmed", "handover"].contains($0.status)
+                    && !($0.status == "open" && $0.size == 2)
+            }
             if current.isEmpty {
                 MarketCard {
-                    MarketHeading(title: "No offers yet")
-                    Text("Once published listings and picks form a loop, it will appear here.")
+                    let needsMoreTraders = store.offers.contains { $0.status == "open" && $0.size == 2 }
+                    MarketHeading(title: needsMoreTraders ? "More traders needed" : "No offers yet")
+                    Text(needsMoreTraders
+                         ? "Courier swaps are available for groups of three or more right now. Your item stays yours while more traders join."
+                         : "Once published listings and picks form a loop, it will appear here.")
                         .foregroundStyle(Color.stone)
                 }
             }
@@ -68,11 +74,6 @@ struct MarketplaceOfferCard: View {
                         Text(subtitle).foregroundStyle(Color.stone).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                LoopMapCard(
-                    stations: presentation.stations, place: offer.handover?.details?.place,
-                    travelling: offer.status == "open"
-                )
-                .id(offer.id)
                 SwapTicket(
                     proposal: presentation.proposal, stations: presentation.stations,
                     onAccept: openDelivery,
@@ -90,6 +91,11 @@ struct MarketplaceOfferCard: View {
                     openTitle: offer.delivery?.mode == "legacy" ? "Open handover" : "Track delivery"
                 )
                 .disabled(navigation.busy)
+                LoopMapCard(
+                    stations: presentation.stations, place: offer.handover?.details?.place,
+                    travelling: offer.status == "open"
+                )
+                .id(offer.id)
                 if offer.status == "open", offer.you.decision == "accepted" {
                     Button("Delivery details", action: openDelivery).buttonStyle(.chunkySecondary)
                 }
@@ -139,8 +145,10 @@ struct MarketplaceOfferCard: View {
     }
 
     private var offerPresentation: (proposal: Proposal, stations: [LoopStation])? {
+        let canFinishLegacyPair = offer.size == 2 && offer.status == "handover"
+            && (offer.delivery?.mode == "legacy" || offer.handover?.method != nil)
         guard let me = store.trader?.id, let id = UUID(uuidString: offer.id),
-              (2...5).contains(offer.size), offer.participants.count == offer.size else { return nil }
+              ((3...5).contains(offer.size) || canFinishLegacyPair), offer.participants.count == offer.size else { return nil }
         let status: ProposalStatus = switch offer.status {
         case "confirmed": .confirmed
         case "handover": .handover
@@ -290,6 +298,7 @@ private struct MarketplaceHubDelivery: View {
     @State private var contactName = ""
     @State private var phone = ""
     @State private var agreesToTerms = false
+    @State private var courierProfilePrefilled = false
     @FocusState private var focusedField: Field?
     private enum Field: Hashable { case name, phone, problem }
     let offer: MarketplaceOffer
@@ -454,6 +463,11 @@ private struct MarketplaceHubDelivery: View {
                 .keyboardType(.phonePad)
             Text("Your contact details are shared with the hub for delivery.")
                 .font(.footnote).foregroundStyle(Color.stone)
+            if store.courierSettings.profile != nil {
+                Label("Saved to your profile for next time", systemImage: "checkmark.circle")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.emerald)
+            }
             Toggle("I agree to these delivery costs, the deadline and return terms.", isOn: $agreesToTerms)
                 .accessibilityIdentifier("delivery-terms")
                 .tint(Color.emerald)
@@ -465,6 +479,12 @@ private struct MarketplaceHubDelivery: View {
                     contactName: trimmed(contactName), phone: trimmed(phone)
                 )
                 navigation.run {
+                    let profile = MarketplaceCourierProfile(
+                        contactName: trimmed(contactName),
+                        phone: trimmed(phone),
+                        pickupOffice: terms.pickupOffices[selectedOffice]
+                    )
+                    try await store.saveCourierProfile(profile)
                     try await store.consentToDelivery(offerID: offer.id, input: input)
                     try await store.acceptOffer(id: offer.id)
                 }
@@ -472,6 +492,20 @@ private struct MarketplaceHubDelivery: View {
             .buttonStyle(.chunky)
             .disabled(navigation.busy || !canConsent(terms))
             .accessibilityIdentifier("delivery-accept")
+        }
+        .onAppear { prefillSavedCourierProfile(terms) }
+    }
+
+    private func prefillSavedCourierProfile(_ terms: MarketplaceDeliveryTerms) {
+        guard !courierProfilePrefilled else { return }
+        courierProfilePrefilled = true
+        guard let profile = store.courierSettings.profile else { return }
+        contactName = profile.contactName
+        phone = profile.phone
+        if let index = terms.pickupOffices.firstIndex(where: {
+            $0.officeId == profile.pickupOffice.officeId && $0.carrier == profile.pickupOffice.carrier
+        }) {
+            selectedOffice = index
         }
     }
 

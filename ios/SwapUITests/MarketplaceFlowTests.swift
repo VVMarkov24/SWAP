@@ -4,6 +4,14 @@ import Foundation
 /// Run with a reachable local SWAP API and TEST_RUNNER_SWAP_TEST_SERVER_URL set.
 @MainActor
 final class MarketplaceFlowTests: XCTestCase {
+    private var displayArguments: [String] {
+        let environment = ProcessInfo.processInfo.environment
+        var arguments: [String] = []
+        if let appearance = environment["SWAP_TEST_APPEARANCE"] { arguments += ["-AppleInterfaceStyle", appearance] }
+        if let size = environment["SWAP_TEST_CONTENT_SIZE"] { arguments += ["-UIPreferredContentSizeCategoryName", size] }
+        return arguments
+    }
+
     func testSearchReportAndMysteryRequireAnExplicitPick() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let server = environment["TEST_RUNNER_SWAP_TEST_SERVER_URL"] ?? environment["SWAP_TEST_SERVER_URL"] else {
@@ -12,7 +20,7 @@ final class MarketplaceFlowTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         let displayName = "Demo Trader"
-        app.launchArguments = ["-swapServerURL", server, "-swapExperience", "marketplace"]
+        app.launchArguments = ["-swapServerURL", server, "-swapExperience", "marketplace"] + displayArguments
         app.launch()
 
         let name = app.textFields["marketplace-name"]
@@ -52,6 +60,14 @@ final class MarketplaceFlowTests: XCTestCase {
         app.buttons["Done"].tap()
         app.buttons["Close"].tap()
 
+        // Picks save to the account before this trader has an item.
+        let addBeforeListing = app.buttons["Add QA Headphones to picks"]
+        for _ in 0..<3 where !addBeforeListing.isHittable { app.swipeUp() }
+        XCTAssertTrue(addBeforeListing.waitForExistence(timeout: 10), app.debugDescription)
+        addBeforeListing.tap()
+        XCTAssertTrue(app.staticTexts["Saved"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.buttons["Save wants"].exists)
+
         // The fixture server creates a published EUR 80–120 offer for this joined trader.
         var offerURL = URL(string: server)!
         offerURL.append(path: "qa/offer")
@@ -66,20 +82,7 @@ final class MarketplaceFlowTests: XCTestCase {
         app.launch()
         XCTAssertTrue(wants.waitForExistence(timeout: 20), app.debugDescription)
         wants.tap()
-        let postOfferSearch = app.textFields["market-wants-request"]
-        XCTAssertTrue(postOfferSearch.waitForExistence(timeout: 10), app.debugDescription)
-        postOfferSearch.tap()
-        postOfferSearch.typeText("headphones")
-        let postOfferSuggest = app.buttons["Suggest items"]
-        for _ in 0..<3 where !postOfferSuggest.isHittable { app.swipeUp() }
-        postOfferSuggest.tap()
-        let savedHeadphones = app.buttons["Add QA Headphones to picks"]
-        XCTAssertTrue(savedHeadphones.waitForExistence(timeout: 20), app.debugDescription)
-        savedHeadphones.tap()
-        let saveWants = app.buttons["Save wants"]
-        for _ in 0..<3 where !saveWants.isHittable { app.swipeUp() }
-        saveWants.tap()
-        XCTAssertTrue(saveWants.waitForNonExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["Change ranking for QA Headphones"].waitForExistence(timeout: 15), app.debugDescription)
 
         let reveal = app.buttons["Reveal a mystery item"]
         for _ in 0..<3 where !reveal.isHittable { app.swipeUp() }
@@ -94,101 +97,61 @@ final class MarketplaceFlowTests: XCTestCase {
         addMystery.tap()
         XCTAssertTrue(app.buttons["In your picks"].waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["Close"].tap()
-        let saveMystery = app.buttons["Save wants"]
-        for _ in 0..<3 where !saveMystery.isHittable { app.swipeUp() }
-        saveMystery.tap()
+        XCTAssertTrue(app.staticTexts["Saved"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(app.buttons["Change ranking for QA Mystery Camera"].waitForExistence(timeout: 15), app.debugDescription)
+        attachScreen(app, name: "Wants automatically saved")
     }
 
-    func testWantsSuggestionsRequireSaving() throws {
+    func testWantsPicksSaveBeforeListingAndSurviveRelaunch() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let server = environment["TEST_RUNNER_SWAP_TEST_SERVER_URL"] ?? environment["SWAP_TEST_SERVER_URL"] else {
-            throw XCTSkip("Requires a local marketplace with a published headphones listing from another trader.")
+            throw XCTSkip("Requires a local marketplace with a published headphones listing.")
         }
         let target = environment["SWAP_TEST_WANTS_TITLE"] ?? "QA Headphones"
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-swapServerURL", server, "-swapExperience", "marketplace"]
+        app.launchArguments = ["-swapServerURL", server, "-swapExperience", "marketplace"] + displayArguments
         app.launch()
-
         let name = app.textFields["marketplace-name"]
         if name.waitForExistence(timeout: 5) {
             name.tap()
             name.typeText("Wants QA")
             app.buttons["Join marketplace"].tap()
         }
-
-        let myItem = app.tabBars.buttons["My item"]
-        XCTAssertTrue(myItem.waitForExistence(timeout: 20), app.debugDescription)
-        myItem.tap()
-        app.buttons["Offer an item"].tap()
-        let title = app.textFields["market-item-title"]
-        XCTAssertTrue(title.waitForExistence(timeout: 10))
-        let offer = "Wants QA offer " + String(UUID().uuidString.prefix(6))
-        title.tap()
-        title.typeText(String(offer))
-        let saveDraft = app.buttons["Save draft"]
-        for _ in 0..<6 where !saveDraft.isHittable { app.swipeUp() }
-        saveDraft.tap()
-        XCTAssertTrue(app.staticTexts[offer].waitForExistence(timeout: 15))
-
         let wants = app.tabBars.buttons["Wants"]
-        let offerPicker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Picking for")).firstMatch
-        func selectTestOffer() {
-            XCTAssertTrue(offerPicker.waitForExistence(timeout: 10), app.debugDescription)
-            offerPicker.tap()
-            let draft = app.buttons[offer]
-            XCTAssertTrue(draft.waitForExistence(timeout: 10), app.debugDescription)
-            draft.tap()
-            let selected = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", offer)).firstMatch
-            XCTAssertTrue(selected.waitForExistence(timeout: 10), app.debugDescription)
-        }
+        XCTAssertTrue(wants.waitForExistence(timeout: 20))
+        wants.tap()
         let savedPick = app.buttons["Change ranking for " + target]
-        func suggestAndPick() {
-            XCTAssertTrue(wants.waitForExistence(timeout: 20))
-            wants.tap()
-            selectTestOffer()
-            let request = app.descendants(matching: .any).matching(identifier: "market-wants-request").firstMatch
-            XCTAssertTrue(request.waitForExistence(timeout: 10))
-            request.tap()
-            if let existing = request.value as? String, !existing.isEmpty, existing != "What would you like?" {
-                request.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
-            }
-            request.typeText("headphones")
-            app.buttons["Suggest items"].tap()
-            let add = app.buttons["Add " + target + " to picks"]
-            XCTAssertTrue(add.waitForExistence(timeout: 20), app.debugDescription)
-            for _ in 0..<3 where !add.isHittable { app.swipeUp() }
-            XCTAssertFalse(savedPick.exists)
-            add.tap()
-            XCTAssertTrue(savedPick.waitForExistence(timeout: 10))
+        if savedPick.exists {
+            savedPick.tap()
+            app.buttons["Remove"].tap()
+            XCTAssertTrue(savedPick.waitForNonExistence(timeout: 15))
         }
-
-        suggestAndPick()
+        let request = app.descendants(matching: .any).matching(identifier: "market-wants-request").firstMatch
+        XCTAssertTrue(request.waitForExistence(timeout: 10))
+        request.tap()
+        if let existing = request.value as? String, !existing.isEmpty, existing != "What would you like?" {
+            request.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+        }
+        request.typeText("headphones")
+        app.buttons["Suggest items"].tap()
+        let add = app.buttons["Add " + target + " to picks"]
+        XCTAssertTrue(add.waitForExistence(timeout: 20), app.debugDescription)
+        for _ in 0..<3 where !add.isHittable { app.swipeUp() }
+        add.tap()
+        XCTAssertTrue(savedPick.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Saved"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["Save wants"].exists)
+        attachScreen(app, name: "Wants saved without an item")
         app.terminate()
         app.launch()
         XCTAssertTrue(wants.waitForExistence(timeout: 20))
         wants.tap()
-        selectTestOffer()
-        XCTAssertTrue(app.staticTexts["Nothing picked yet"].waitForExistence(timeout: 10))
-        XCTAssertFalse(savedPick.exists)
-
-        suggestAndPick()
-        let saveWants = app.buttons["Save wants"]
-        for _ in 0..<3 where !saveWants.isHittable { app.swipeUp() }
-        saveWants.tap()
-        XCTAssertTrue(saveWants.waitForNonExistence(timeout: 15), app.debugDescription)
-
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(wants.waitForExistence(timeout: 20))
-        wants.tap()
-        selectTestOffer()
-        XCTAssertTrue(savedPick.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(savedPick.waitForExistence(timeout: 15), app.debugDescription)
     }
 
     func testConnectAndSaveServerDraft() throws {
-        guard let server = ProcessInfo.processInfo.environment["SWAP_TEST_SERVER_URL"] else {
+        guard let server = ProcessInfo.processInfo.environment["TEST_RUNNER_SWAP_TEST_SERVER_URL"] ?? ProcessInfo.processInfo.environment["SWAP_TEST_SERVER_URL"] else {
             throw XCTSkip("Set SWAP_TEST_SERVER_URL to a local marketplace API.")
         }
         let app = XCUIApplication()
@@ -204,6 +167,7 @@ final class MarketplaceFlowTests: XCTestCase {
 
         let myItem = app.tabBars.buttons["My item"]
         XCTAssertTrue(myItem.waitForExistence(timeout: 20), app.debugDescription)
+        attachScreen(app, name: "Marketplace Home")
         myItem.tap()
         app.buttons["Offer an item"].tap()
         let title = app.textFields["market-item-title"]
@@ -211,6 +175,7 @@ final class MarketplaceFlowTests: XCTestCase {
         let itemName = "QA desk lamp " + UUID().uuidString.prefix(6)
         title.tap()
         title.typeText(String(itemName))
+        attachScreen(app, name: "Photo first listing editor")
 
         let save = app.buttons["Save draft"]
         for _ in 0..<6 where !save.isHittable { app.swipeUp() }
@@ -225,14 +190,14 @@ final class MarketplaceFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[String(itemName)].waitForExistence(timeout: 10), app.debugDescription)
     }
 
-    func testPreparedLoopReviewsDeliveryWithoutMeetupSetup() throws {
+    func testPreparedPairOfferIsNotSurfacedWhenDeliveryIsUnavailable() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let server = environment["SWAP_TEST_SERVER_URL"] ?? environment["TEST_RUNNER_SWAP_TEST_SERVER_URL"],
               (environment["SWAP_TEST_PREPARED_LOOP"] ?? environment["TEST_RUNNER_SWAP_TEST_PREPARED_LOOP"]) == "1" else {
             throw XCTSkip("Requires a saved marketplace session with a pending offer.")
         }
         let app = XCUIApplication()
-        app.launchArguments = ["-swapServerURL", server, "-swapExperience", "marketplace"]
+        app.launchArguments = ["-swapServerURL", server, "-swapExperience", "marketplace"] + displayArguments
         app.launch()
         let name = app.textFields["marketplace-name"]
         if name.waitForExistence(timeout: 5) {
@@ -241,15 +206,8 @@ final class MarketplaceFlowTests: XCTestCase {
             app.buttons["Join marketplace"].tap()
         }
         let review = app.buttons["Review delivery"]
-        XCTAssertTrue(review.waitForExistence(timeout: 20), app.debugDescription)
-        for _ in 0..<3 where !review.isHittable { app.swipeUp() }
-        XCTAssertTrue(review.isHittable, app.debugDescription)
-        review.tap()
-        XCTAssertTrue(app.staticTexts["Delivery"].waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertFalse(app.textFields["Meeting place"].exists)
-        XCTAssertFalse(app.buttons["Save handover"].exists)
-        XCTAssertFalse(app.segmentedControls.buttons["Meetup"].exists)
-        attachScreen(app, name: "Pair delivery unavailable")
+        XCTAssertFalse(review.waitForExistence(timeout: 3), app.debugDescription)
+        attachScreen(app, name: "Pair offer not shown")
     }
 
     func testPreparedHubLoopAcceptsDeliveryTerms() throws {
@@ -270,6 +228,7 @@ final class MarketplaceFlowTests: XCTestCase {
         }
         let review = app.buttons["Review delivery"]
         XCTAssertTrue(review.waitForExistence(timeout: 20), app.debugDescription)
+        attachScreen(app, name: "Three-person swap proposal")
         reveal(review, in: app)
         review.tap()
         XCTAssertTrue(app.staticTexts["Review your delivery"].waitForExistence(timeout: 15), app.debugDescription)

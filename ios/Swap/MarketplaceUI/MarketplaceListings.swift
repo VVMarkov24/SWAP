@@ -15,14 +15,14 @@ struct MarketplaceListings: View {
     }
 
     var body: some View {
-        MarketPage(title: "My item", subtitle: "Send your item for verification and review the estimate before publishing.") {
+        MarketPage(title: "My item", subtitle: "Add a photo, check the details, and put your item on the line.") {
             Button("Offer an item") { editor = EditorTarget(listing: nil) }
-                .buttonStyle(.chunky)
+                .buttonStyle(FirstRunButtonStyle(kind: store.myListings.isEmpty ? .primary : .secondary))
             if store.myListings.isEmpty {
                 MarketCard {
                     marketSticker("other", tone: .green)
                     MarketHeading(title: "Put an item on the line")
-                    Text("Show its condition in a video and describe what you’re offering.").foregroundStyle(Color.stone)
+                    Text("A photo is enough to start. We’ll help you fill in the details.").foregroundStyle(Color.stone)
                 }
             }
             ForEach(store.myListings) { listing in
@@ -48,7 +48,7 @@ private struct MarketplaceListingCard: View {
     var body: some View {
         MarketCard {
             HStack(spacing: 12) {
-                MarketplaceThumbnail(path: listing.marketPhoto, category: listing.category, tone: .green)
+                MarketplaceThumbnail(path: listing.marketPhoto, category: listing.category, title: listing.title, tone: .green)
                 VStack(alignment: .leading, spacing: 4) {
                     MarketHeading(title: listing.title)
                     Text(listing.marketStatus).font(.subheadline.weight(.semibold)).foregroundStyle(Color.stone)
@@ -62,16 +62,19 @@ private struct MarketplaceListingCard: View {
                     .font(.subheadline).foregroundStyle(Color.stone)
             }
 
+            if listing.estimateStatus == "pending" {
+                Label("Estimate in progress", systemImage: "clock").font(.footnote).foregroundStyle(Color.stone)
+            }
             if let valuation = listing.valuation, listing.status != "published" {
                 valuationDetails(valuation)
             }
             switch listing.status {
             case "draft", "needs_more_info", "rejected":
-                Button("Edit listing", action: edit).buttonStyle(.chunkySecondary)
-                if listing.status == "draft" && !listing.media.isEmpty {
-                    Button("Submit for verification") {
-                        navigation.run { try await store.submitListing(id: listing.id) }
-                    }.buttonStyle(.chunky)
+                Button("Edit listing", action: edit).buttonStyle(FirstRunButtonStyle(kind: .secondary))
+                if listing.status == "draft" && listing.media.contains(where: { $0.kind == "photo" }) {
+                    Button("Publish item") {
+                        navigation.run { try await store.publishListing(id: listing.id) }
+                    }.buttonStyle(FirstRunButtonStyle())
                 }
             case "awaiting_owner_approval":
                 Button("Approve and publish") {
@@ -79,18 +82,18 @@ private struct MarketplaceListingCard: View {
                         try await store.approveListing(id: listing.id, useSuggestedDescription: usePolish, description: nil)
                     }
                 }
-                .buttonStyle(.chunky)
+                .buttonStyle(FirstRunButtonStyle())
                 Button("Decline estimate") {
                     navigation.run { try await store.rejectListing(id: listing.id) }
                 }
-                .buttonStyle(.chunkySecondary)
+                .buttonStyle(FirstRunButtonStyle(kind: .secondary))
             case "published":
                 Button("Edit wants") {
                     navigation.wantsListingID = listing.id
                     navigation.tab = .wants
                 }
-                .buttonStyle(.chunky)
-                Button("Withdraw listing") { confirmWithdraw = true }.buttonStyle(.chunkySecondary)
+                .buttonStyle(FirstRunButtonStyle())
+                Button("Withdraw listing") { confirmWithdraw = true }.buttonStyle(FirstRunButtonStyle(kind: .secondary))
             default:
                 EmptyView()
             }
@@ -145,6 +148,11 @@ private struct MarketplaceListingCard: View {
 private struct MarketplaceListingEditor: View {
     @Environment(MarketplaceStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(SwapIntelligence.self) private var ai
+    @State private var draft: ListingDraft?
+    @State private var previewPhoto: Data?
+    @State private var drafting = false
+    @State private var categoryChosen = false
     @State private var input: MarketplaceListingInput
     @State private var listingID: String?
     @State private var brand: String
@@ -178,95 +186,117 @@ private struct MarketplaceListingEditor: View {
     }
 
     var body: some View {
-        let videoLabel = videoPick == nil ? "Choose video" : "Video selected"
-        let photoCount = photoPicks.count
-        let photosLabel = photoCount == 0 ? "Choose photos" : "\(photoCount) photos selected"
         MarketPage(title: listingID == nil ? "Offer an item" : "Edit your item") {
             MarketCard {
-                MarketHeading(title: "Item details")
-                Text("Add a title to save a draft. For an estimate, add a description and media showing the item and its condition.")
-                    .foregroundStyle(Color.stone)
+                if let previewPhoto, let image = UIImage(data: previewPhoto) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 190)
+                        .clipShape(.rect(cornerRadius: 16))
+                        .accessibilityLabel("Your selected item photo")
+                }
+                PhotosPicker(selection: $photoPicks, maxSelectionCount: 6, matching: .images) {
+                    Label(photoPicks.isEmpty ? "Add photos" : "\(photoPicks.count) photos selected", systemImage: "photo.on.rectangle")
+                }
+                .buttonStyle(FirstRunButtonStyle(kind: .secondary))
+                Text("Show the item clearly, including any wear or defects. Video is optional.")
+                    .font(.footnote).foregroundStyle(Color.stone)
+                if drafting {
+                    ProgressView("Reading your photo…")
+                } else if let draft, draft.recognised, !draft.title.isEmpty {
+                    Button("Use: \(draft.title)") {
+                        input.title = draft.title
+                        if !categoryChosen { input.category = draft.category.rawValue }
+                    }
+                    .buttonStyle(FirstRunButtonStyle(kind: .secondary))
+                    Text(draft.conditionQuestion).font(.footnote).foregroundStyle(Color.stone)
+                }
+                ForEach(existingMedia) { media in
+                    HStack {
+                        Label(media.kind == "video" ? "Uploaded video" : "Uploaded photo", systemImage: media.kind == "video" ? "video" : "photo")
+                        Spacer(minLength: 8)
+                        Button(role: .destructive) {
+                            guard let id = listingID else { return }
+                            Task { await removeMedia(listingID: id, mediaID: media.id) }
+                        } label: { Image(systemName: "trash").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Remove uploaded \(media.kind == "video" ? "video" : "photo")")
+                    }
+                }
+            }
+            MarketCard {
                 TextField("Item title", text: $input.title).marketField().accessibilityIdentifier("market-item-title")
-                Picker("Category", selection: $input.category) {
+                Picker("Category", selection: Binding(
+                    get: { input.category }, set: { input.category = $0; categoryChosen = true }
+                )) {
                     ForEach(ItemCategory.allCases) { category in Text(category.title).tag(category.rawValue) }
                 }
-                TextField("Describe the item and its condition", text: $input.description, axis: .vertical)
-                    .lineLimit(3...6).marketField().accessibilityIdentifier("market-item-description")
-                DisclosureGroup("More item details (optional)", isExpanded: $showMoreDetails) {
+                TextField("Condition and any defects", text: $input.description, axis: .vertical)
+                    .lineLimit(2...5).marketField().accessibilityIdentifier("market-item-description")
+                Text("Check any suggested details before publishing. The estimate appears when it’s ready.")
+                    .font(.footnote).foregroundStyle(Color.stone)
+                DisclosureGroup("More details (optional)", isExpanded: $showMoreDetails) {
                     VStack(alignment: .leading, spacing: 14) {
                         TextField("Brand (if known)", text: $brand).marketField()
                         TextField("Model (if known)", text: $model).marketField()
-                        TextField("Months used (optional)", text: $age).keyboardType(.numberPad).marketField()
-                        Text("Original price is optional context. SWAP shows a separate estimated value after review.")
+                        TextField("Months used", text: $age).keyboardType(.numberPad).marketField()
+                        Text("Original price helps estimate today’s value. It is separate from the estimate other traders see.")
                             .font(.footnote).foregroundStyle(Color.stone)
-                        HStack {
-                            TextField("Original price", text: $price).keyboardType(.decimalPad).marketField()
-                            TextField("Currency", text: $currency)
-                                .textInputAutocapitalization(.characters).autocorrectionDisabled().marketField().frame(width: 96)
+                        ViewThatFits(in: .horizontal) {
+                            HStack { priceFields }
+                            VStack { priceFields }
                         }
-                        TextField("Known defects, one per line (optional)", text: $defects, axis: .vertical)
+                        TextField("Known defects, one per line", text: $defects, axis: .vertical)
                             .lineLimit(2...5).marketField()
+                        PhotosPicker(selection: $videoPick, matching: .videos, preferredItemEncoding: .current) {
+                            Label(videoPick == nil ? "Add optional video" : "Video selected", systemImage: "video")
+                        }
+                        .buttonStyle(FirstRunButtonStyle(kind: .secondary))
                     }
                     .padding(.top, 12)
                 }
                 .tint(Color.emerald)
             }
-
-            MarketCard {
-                MarketHeading(title: "Photos and video")
-                Text("Add at least one photo or video to request an estimate. Live estimates also need a written description and a video showing the item, its condition and any defects.")
-                    .foregroundStyle(Color.stone)
-                PhotosPicker(
-                    selection: $videoPick, matching: .videos, preferredItemEncoding: .current
-                ) {
-                    Label(videoLabel, systemImage: "video")
-                }
-                .buttonStyle(.chunkySecondary)
-                PhotosPicker(selection: $photoPicks, maxSelectionCount: 6, matching: .images) {
-                    Label(photosLabel, systemImage: "photo.on.rectangle")
-                }
-                .buttonStyle(.chunkySecondary)
-                ForEach(existingMedia) { media in
-                    HStack {
-                        if media.kind == "photo" {
-                            MarketplaceThumbnail(path: media.url, category: input.category, size: 38)
-                        }
-                        Label(media.kind == "video" ? "Uploaded video" : "Uploaded photo", systemImage: media.kind == "video" ? "video" : "photo")
-                        Spacer()
-                        Button(role: .destructive) {
-                            guard let id = listingID else { return }
-                            Task { await removeMedia(listingID: id, mediaID: media.id) }
-                        } label: {
-                            Image(systemName: "trash").frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("Remove uploaded \(media.kind == "video" ? "video" : "photo")")
-                    }
-                }
-            }
             if let error { Text(error).foregroundStyle(Color.clay).accessibilityAddTraits(.updatesFrequently) }
-            if working { ProgressView("Saving…") }
-            Button("Submit for verification") { Task { await save(submit: true) } }
-                .buttonStyle(.chunky)
-                .disabled(working || !canSave || !hasSubmissionMedia)
-            Button("Close") { dismiss() }.buttonStyle(.chunkySecondary).disabled(working)
+            Button("Save draft") { Task { await save(submit: false) } }
+                .buttonStyle(FirstRunButtonStyle(kind: .secondary)).disabled(working || !canSave)
+            Button("Close") { dismiss() }.frame(minHeight: 44).disabled(working)
         }
         .interactiveDismissDisabled(working)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button("Save draft") { Task { await save(submit: false) } }
-                .buttonStyle(.chunkySecondary)
-                .disabled(working || !canSave)
-                .accessibilityHint("Save the item details you have entered so far.")
-                .frame(maxWidth: 560)
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
-                .frame(maxWidth: .infinity)
-                .background(Color.bone)
+            VStack(alignment: .leading, spacing: 8) {
+                if working { ProgressView("Saving your item…") }
+                Button("Publish item") { Task { await save(submit: true) } }
+                    .buttonStyle(FirstRunButtonStyle())
+                    .disabled(working || drafting || !canSave || !hasSubmissionPhoto)
+                if !hasSubmissionPhoto { Text("Add a photo to publish.").font(.footnote).foregroundStyle(Color.stone) }
+            }
+            .frame(maxWidth: 560)
+            .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
+            .frame(maxWidth: .infinity).background(Color.bone)
         }
+        .task(id: photoPicks) { await draftPhoto() }
+    }
+
+    @ViewBuilder private var priceFields: some View {
+        TextField("Original price", text: $price).keyboardType(.decimalPad).marketField()
+        TextField("Currency", text: $currency)
+            .textInputAutocapitalization(.characters).autocorrectionDisabled().marketField()
+    }
+
+    private func draftPhoto() async {
+        guard let photo = photoPicks.first else { return }
+        drafting = true
+        defer { drafting = false }
+        guard let raw = try? await photo.loadTransferable(type: Data.self),
+              let prepared = PhotoProcessing.prepared(raw), !Task.isCancelled else { return }
+        previewPhoto = prepared
+        let result = await ai.draft(from: prepared)
+        guard !Task.isCancelled else { return }
+        draft = result
+        if result.recognised, !categoryChosen { input.category = result.category.rawValue }
     }
 
     private var canSave: Bool { (input.title.trimmingCharacters(in: .whitespacesAndNewlines).count) >= 3 }
-    private var hasSubmissionMedia: Bool { !existingMedia.isEmpty || videoPick != nil || !photoPicks.isEmpty }
+    private var hasSubmissionPhoto: Bool { existingMedia.contains { $0.kind == "photo" } || !photoPicks.isEmpty }
 
     private func save(submit: Bool) async {
         guard !working else { return }
@@ -311,7 +341,7 @@ private struct MarketplaceListingEditor: View {
                 try await store.uploadMedia(listingID: listing.id, data: data, filename: "photo.jpg", mimeType: "image/jpeg", kind: "photo")
                 photoPicks.removeFirst()
             }
-            if submit { try await store.submitListing(id: listing.id) }
+            if submit { try await store.publishListing(id: listing.id) }
             dismiss()
         } catch {
             self.error = error.localizedDescription

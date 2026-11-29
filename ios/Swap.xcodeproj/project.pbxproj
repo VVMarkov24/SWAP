@@ -260,6 +260,8 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = swap;
+				INFOPLIST_KEY_SWAPMarketplaceURL = "$(SWAP_MARKETPLACE_URL)";
+				SWAP_MARKETPLACE_URL = "";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
 				INFOPLIST_KEY_NSCameraUsageDescription = "swap uses the camera to photograph the item you want to offer.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "swap lets you pick a photo of the item you want to offer.";
@@ -290,6 +292,8 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = swap;
+				INFOPLIST_KEY_SWAPMarketplaceURL = "$(SWAP_MARKETPLACE_URL)";
+				SWAP_MARKETPLACE_URL = "";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
 				INFOPLIST_KEY_NSCameraUsageDescription = "swap uses the camera to photograph the item you want to offer.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "swap lets you pick a photo of the item you want to offer.";
