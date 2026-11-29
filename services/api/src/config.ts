@@ -68,6 +68,10 @@ const envSchema = z.object({
   RATE_LIMIT_SUBMIT_PER_MIN: int(6, 1),
   RATE_LIMIT_VALUATION_REPORTS_PER_MIN: int(5, 1),
   RATE_LIMIT_AUTH_PER_MIN: int(20, 1),
+  RATE_LIMIT_SERVICE_AUTH_PER_MIN: int(120, 1),
+  RATE_LIMIT_DELETION_RECEIPTS_PER_MIN: int(60, 1),
+  RATE_LIMIT_ACCOUNT_DELETIONS_PER_MIN: int(6, 1),
+  RATE_LIMIT_MEDIA_PER_MIN: int(60, 1),
   SWAP_TRUSTED_PROXIES: trustedProxies,
   SWAP_ADMIN_API_KEY: serviceKey,
   SWAP_OPERATOR_API_KEY: serviceKey,
@@ -95,7 +99,7 @@ export type Config = {
     maxVideos: number;
     maxFrames: number;
   };
-  rateLimit: { uploadsPerMin: number; submitPerMin: number; valuationReportsPerMin: number; authPerMin: number };
+  rateLimit: { uploadsPerMin: number; submitPerMin: number; valuationReportsPerMin: number; authPerMin: number; serviceAuthPerMin: number; deletionReceiptsPerMin: number; accountDeletionsPerMin: number; mediaPerMin: number };
   trustedProxies: string[];
   adminApiKey?: string;
   operatorApiKey?: string;
@@ -184,6 +188,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       submitPerMin: e.RATE_LIMIT_SUBMIT_PER_MIN,
       valuationReportsPerMin: e.RATE_LIMIT_VALUATION_REPORTS_PER_MIN,
       authPerMin: e.RATE_LIMIT_AUTH_PER_MIN,
+      serviceAuthPerMin: e.RATE_LIMIT_SERVICE_AUTH_PER_MIN,
+      deletionReceiptsPerMin: e.RATE_LIMIT_DELETION_RECEIPTS_PER_MIN,
+      accountDeletionsPerMin: e.RATE_LIMIT_ACCOUNT_DELETIONS_PER_MIN,
+      mediaPerMin: e.RATE_LIMIT_MEDIA_PER_MIN,
     },
   };
 }
