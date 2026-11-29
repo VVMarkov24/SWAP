@@ -12,7 +12,7 @@ const int = (def: number, min = 0) => z.coerce.number().int().min(min).default(d
 // There are deliberately no sample addresses, prices or carrier credentials here.
 export const custodyPilotSchema = z.object({
   staffed: z.literal(true),
-  traderIds: z.array(z.string().uuid()).min(3).max(100),
+  traderIds: z.array(z.string().uuid()).max(100),
   version: z.string().trim().min(1).max(100),
   custodian: z.string().trim().min(1).max(300),
   operatingHours: z.string().trim().min(1).max(500),
@@ -87,6 +87,7 @@ export type Config = {
   rateLimit: { uploadsPerMin: number; submitPerMin: number; valuationReportsPerMin: number; authPerMin: number };
   adminTraderIds: string[];
   custodyPilot?: CustodyPilot;
+  demoCourier?: boolean;
 };
 
 /** Parse env into a typed config. Throws a readable error on bad values. */
@@ -97,12 +98,20 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error(`Invalid environment:\n${lines.join("\n")}`);
   }
   const e = parsed.data;
+  const demo = env.SWAP_DEMO_COURIER === "true";
+  if (demo && !["development", "test"].includes(env.NODE_ENV ?? "")) throw new Error("SWAP_DEMO_COURIER requires NODE_ENV=development or test; synthetic delivery is never production custody.");
   if (env.NODE_ENV === "production" && e.VALUATION_PROVIDER !== "verifier") {
     throw new Error("VALUATION_PROVIDER=verifier is required when NODE_ENV=production; mock valuation is only available outside production.");
   }
-  const custodyPilot = env.SWAP_CUSTODY_PILOT?.trim()
+  if (demo && env.SWAP_CUSTODY_PILOT?.trim()) throw new Error("Demo courier cannot override a configured physical pilot.");
+  const custodyPilot = demo ? custodyPilotSchema.parse({
+    staffed: true, traderIds: [], version: "synthetic-demo-v1", custodian: "SYNTHETIC demo operator", operatingHours: "Simulation only",
+    feeCap: { amount: 0, currency: "EUR" }, pickupOffices: [{ carrier: "synthetic-demo", officeId: "demo-office", officeName: "SYNTHETIC demo office" }],
+    hubName: "SYNTHETIC demo hub", hubAddress: "Simulation only; DO NOT SEND PARCELS", contact: "demo@example.invalid",
+    fees: "Synthetic waived fees; no real payment", returnProcedure: "Simulated operator return with recorded evidence", intakeDeadlineHours: 48,
+  }) : env.SWAP_CUSTODY_PILOT?.trim()
     ? custodyPilotSchema.parse(JSON.parse(env.SWAP_CUSTODY_PILOT)) : undefined;
-  if (custodyPilot && e.SWAP_ADMIN_TRADER_IDS.length === 0) throw new Error("SWAP_CUSTODY_PILOT requires configured SWAP_ADMIN_TRADER_IDS operators.");
+  if (custodyPilot && !demo && e.SWAP_ADMIN_TRADER_IDS.length === 0) throw new Error("SWAP_CUSTODY_PILOT requires configured SWAP_ADMIN_TRADER_IDS operators.");
   let verifier: Config["verifier"];
   if (e.VALUATION_PROVIDER === "verifier") {
     const apiKey = env.ANTHROPIC_API_KEY?.trim();
@@ -138,6 +147,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     offerTtlHours: e.OFFER_TTL_HOURS,
     adminTraderIds: e.SWAP_ADMIN_TRADER_IDS,
     custodyPilot,
+    demoCourier: demo,
     upload: {
       maxPhotoBytes: e.MAX_PHOTO_BYTES,
       maxFrameBytes: e.MAX_FRAME_BYTES,

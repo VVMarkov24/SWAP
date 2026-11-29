@@ -3,7 +3,7 @@ import { findOptionsForTrader, generateAllOptions } from "../src/matching/engine
 import { defaultMatchConfig, type MatchConfig, type MatchGraph, type MatchNode } from "../src/matching/types";
 import { compareValues } from "../src/matching/value";
 
-const cfg = (o: Partial<MatchConfig> = {}): MatchConfig => ({ ...defaultMatchConfig, ...o });
+const cfg = (o: Partial<MatchConfig> = {}): MatchConfig => ({ ...defaultMatchConfig, minCycleLength: 2, ...o });
 const node = (id: string, ownerId: string, v?: [number, number]): MatchNode => ({
   id,
   ownerId,
@@ -39,13 +39,13 @@ describe("matching v2", () => {
     expect(sigs(g, "A")).toEqual(["a1>b1", "a1>c1", "a1>d1"]);
   });
 
-  it("falls back to 3-cycles only when there is no 2-cycle", () => {
+  it("searches three-person cycles even when a pair exists", () => {
     const loop = { a1: ["b1"], b1: ["c1"], c1: ["a1"] };
     const nodes = [node("a1", "A"), node("b1", "B"), node("c1", "C")];
     expect(sigs(graph(nodes, loop), "A")).toEqual(["a1>b1>c1"]);
     // Add a 2-cycle for A: the 3-cycle is hidden by default...
     const withTwo = graph([...nodes, node("d1", "D")], { ...loop, a1: ["b1", "d1"], d1: ["a1"] });
-    expect(sigs(withTwo, "A")).toEqual(["a1>d1"]);
+    expect(sigs(withTwo, "A")).toEqual(["a1>d1", "a1>b1>c1"]);
     // ...and appended after it when configured.
     expect(sigs(withTwo, "A", cfg({ alwaysIncludeLonger: true }))).toEqual(["a1>d1", "a1>b1>c1"]);
   });
@@ -71,9 +71,9 @@ describe("matching v2", () => {
       expect(compareValues({ low: 100, high: 110, currency: "EUR" }, { low: 130, high: 140, currency: "EUR" }, band).allowed).toBe(true); // mids 105/135, gap 22%
       expect(compareValues({ low: 10, high: 20, currency: "EUR" }, { low: 100, high: 120, currency: "EUR" }, band).allowed).toBe(false);
     });
-    it("drops edges outside the band", () => {
+    it("keeps explicit picks outside the band", () => {
       const g = graph([node("a1", "A", [10, 20]), node("b1", "B", [100, 120])], { a1: ["b1"], b1: ["a1"] });
-      expect(sigs(g, "A")).toEqual([]);
+      expect(sigs(g, "A")).toEqual(["a1>b1"]);
       expect(sigs(g, "A", cfg({ valueBand: { mode: "off", tolerance: 0 } }))).toEqual(["a1>b1"]);
     });
     it("listings without an estimate skip the filter but rank lower", () => {
@@ -82,7 +82,7 @@ describe("matching v2", () => {
         { a1: ["b1", "c1", "d1"], b1: ["a1"], c1: ["a1"], d1: ["a1"] },
       );
       // c1 is far outside the band (dropped); d1 is estimated and close; b1 has no estimate -> last.
-      expect(sigs(g, "A")).toEqual(["a1>d1", "a1>b1"]);
+      expect(sigs(g, "A")).toEqual(["a1>d1", "a1>c1", "a1>b1"]);
     });
   });
 

@@ -14,10 +14,8 @@ const worker = resolve(dirname(fileURLToPath(import.meta.url)), "helpers/race-wo
 /** The same reservation race now exercises consented three-person custody offers. */
 async function scenario(ctx: AppContext, tag: string) {
   const s = await sharedCustody(ctx, tag);
-  for (const offerId of [s.withB, s.withC]) {
-    await acceptOffer(ctx, s.A, offerId);
-    await acceptOffer(ctx, s.D, offerId);
-  }
+  // Restored historical decisions: matching now prevents this overlapping state from being created.
+  await ctx.db.updateTable("offer_participants").set({ decision: "accepted" }).where("offer_id", "in", [s.withB, s.withC]).where("trader_id", "in", [s.A, s.D]).execute();
   return s;
 }
 

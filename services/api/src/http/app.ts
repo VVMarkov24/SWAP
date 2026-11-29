@@ -11,12 +11,13 @@ import {
   markReadSchema, notificationsQuerySchema, offersQuerySchema, patchListingSchema, receiveSchema,
   valuationReportSchema, valuationReportsQuerySchema, wantsSchema,
 } from "../schemas";
-import { browseListings, createListing, deleteMedia, getOwned, getWants, myListings, registerMedia, rejectEstimate, setWants, submitListing, updateListing, viewListing, withdrawListing, approveListing } from "../services/listings";
+import { browseListings, createListing, deleteMedia, getOwned, getWants, myListings, registerMedia, rejectEstimate, setWants, submitListing, updateListing, viewListing, withdrawListing, approveListing, publishListing } from "../services/listings";
 import { ownerView, mediaView } from "../services/listing-views";
 import { listNotifications, markRead } from "../services/notifications";
 import { createValuationReport, listValuationReports } from "../services/valuation-reports";
 import { acceptOffer, cancelConfirmedOffer, confirmReceived, declineOffer, getOfferForTrader, listOffersForTrader, setHandover } from "../services/offers";
 import { acknowledgeDelivery, consentToDelivery, deliveryConsentSchema, deliveryEvent, deliveryEventSchema, operatorDelivery, reportDeliveryProblem } from "../services/delivery";
+import { accountInterests, courierProfileSchema, getAccountWants, getCourierProfile, setAccountWants, setCourierProfile } from "../services/preferences";
 import { refreshMarketplace, runForTrader } from "../services/matching";
 import { authenticate, createTrader, renameTrader, toPublicTrader, type TraderRow } from "../services/traders";
 import { installErrorHandler, parse } from "./errors";
@@ -79,6 +80,12 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     });
     api.post("/me/notifications/read", async (req) => ({ updated: await markRead(ctx, me(req), parse(markReadSchema, req.body).upToId) }));
 
+    api.get("/me/wants", async (req) => getAccountWants(ctx, me(req)));
+    api.put("/me/wants", async (req) => setAccountWants(ctx, me(req), parse(wantsSchema, req.body)));
+    api.get("/me/interests", async (req) => accountInterests(ctx, me(req)));
+    api.get("/me/courier-profile", async (req) => getCourierProfile(ctx, me(req)));
+    api.put("/me/courier-profile", async (req) => setCourierProfile(ctx, me(req), parse(courierProfileSchema, req.body)));
+
     // Listings
     api.post("/listings", async (req, reply) => {
       const row = await createListing(ctx, me(req), parse(createListingSchema, req.body));
@@ -89,6 +96,10 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     api.get("/listings/:id", async (req) => viewListing(ctx, me(req), idOf(req)));
     api.patch("/listings/:id", async (req) => ownerView(ctx, await updateListing(ctx, me(req), idOf(req), parse(patchListingSchema, req.body))));
     api.post("/listings/:id/submit", { onRequest: async (req) => limitSubmissions(me(req)) }, async (req, reply) => reply.code(202).send(await ownerView(ctx, await submitListing(ctx, me(req), idOf(req)))));
+    api.post("/listings/:id/publish", { onRequest: async (req) => limitSubmissions(me(req)) }, async (req, reply) => {
+      parse(z.object({}).strict(), req.body ?? {});
+      return reply.code(200).send(await ownerView(ctx, await publishListing(ctx, me(req), idOf(req))));
+    });
     api.post("/listings/:id/valuation-reports", { onRequest: async (req) => limitValuationReports(me(req)) }, async (req, reply) => {
       const report = await createValuationReport(ctx, idOf(req), me(req), parse(valuationReportSchema, req.body));
       return reply.code(202).send(report);

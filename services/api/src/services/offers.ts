@@ -7,6 +7,8 @@ import type { HandoverInput } from "../schemas";
 import { loadSummaries, ESTIMATE_NOTE } from "./listing-views";
 import { getTraders, toPublicTrader } from "./traders";
 
+import { refreshMarketplace } from "./matching";
+import type { Wants } from "./preferences";
 import { deliveryView, isLegacyHandover, requireDeliveryConsent, startCustody } from "./delivery";
 
 export type OfferRow = OffersTable;
@@ -61,6 +63,12 @@ export async function createOfferFromOption(ctx: AppContext, option: Option): Pr
       if (Number(ins?.numInsertedOrUpdatedRows ?? 0n) === 0) throw new Rollback(); // a live offer for this cycle exists
 
       const listingIds = option.legs.map((l) => l.listingId);
+      const pilot = ctx.config.custodyPilot;
+      if (option.size < 3 || option.size > 5 || !pilot || !ctx.config.adminTraderIds.length || (pilot.traderIds.length && option.participantIds.some((id) => !pilot.traderIds.includes(id)))) throw new Rollback();
+      const overlap = await trx.selectFrom("offer_participants").innerJoin("offers", "offers.id", "offer_participants.offer_id").select("offer_id").where("offers.status", "in", LIVE).where("offers.id", "!=", id).where((eb) => eb.or([eb("give_listing_id", "in", listingIds), eb("trader_id", "in", option.participantIds)])).executeTakeFirst();
+      if (overlap) throw new Rollback();
+      const prefs = await trx.selectFrom("trader_preferences").selectAll().where("trader_id", "in", option.participantIds).execute();
+      if (prefs.some((p) => p.cooldown_until && p.cooldown_until > now)) throw new Rollback();
       const published = await trx
         .selectFrom("listings")
         .select("id")
@@ -68,6 +76,8 @@ export async function createOfferFromOption(ctx: AppContext, option: Option): Pr
         .where("status", "=", "published")
         .execute();
       if (published.length !== listingIds.length) throw new Rollback();
+      const checking = await trx.selectFrom("valuation_jobs").innerJoin("listings", "listings.id", "valuation_jobs.listing_id").select("valuation_jobs.id").where("listings.id", "in", listingIds).whereRef("valuation_jobs.listing_version", "=", "listings.version").where("valuation_jobs.status", "in", ["queued", "running"]).executeTakeFirst();
+      if (checking) throw new Rollback();
 
       const declined = await trx.selectFrom("offers").select("id")
         .where("signature", "=", option.signature)
@@ -80,7 +90,12 @@ export async function createOfferFromOption(ctx: AppContext, option: Option): Pr
         .where("liked_listing_id", "in", listingIds)
         .execute();
       const ranks = new Map(wants.map((want) => [`${want.listing_id}:${want.liked_listing_id}`, want.rank]));
-      const currentRank = (leg: Option["legs"][number]) => ranks.get(`${leg.receiverListingId}:${leg.listingId}`);
+      const currentRank = (leg: Option["legs"][number]) => {
+        const pref = prefs.find((p) => p.trader_id === leg.receiverId)?.wants_json;
+        if (!pref) return ranks.get(`${leg.receiverListingId}:${leg.listingId}`);
+        const rank = (JSON.parse(pref) as Wants).likes.indexOf(leg.listingId);
+        return rank < 0 ? undefined : rank;
+      };
       if (option.legs.some((leg) => currentRank(leg) === undefined)) throw new Rollback();
 
       const busy = await trx
@@ -261,6 +276,7 @@ export async function acceptOffer(ctx: AppContext, traderId: string, offerId: st
     return confirmInTx(tx, ctx, offer, ps);
   });
   if (!outcome.ok) throw outcome.error;
+  await refreshMarketplace(ctx);
 }
 
 async function confirmInTx(tx: Tx, ctx: AppContext, offer: OfferRow, ps: ParticipantRow[]): Promise<Outcome> {
@@ -273,6 +289,8 @@ async function confirmInTx(tx: Tx, ctx: AppContext, offer: OfferRow, ps: Partici
 
   const traderIds = ps.map((p) => p.trader_id);
   const itemIds = ps.map((p) => p.give_listing_id);
+  const checking = await trx.selectFrom("valuation_jobs").innerJoin("listings", "listings.id", "valuation_jobs.listing_id").select("valuation_jobs.id").where("listings.id", "in", itemIds).whereRef("valuation_jobs.listing_version", "=", "listings.version").where("valuation_jobs.status", "in", ["queued", "running"]).executeTakeFirst();
+  if (checking) return abort("An item's automatic check is still pending", "listing_check_pending");
 
   const busy = await trx
     .selectFrom("offer_participants")
@@ -338,6 +356,7 @@ export async function declineOffer(ctx: AppContext, traderId: string, offerId: s
     return { ok: true };
   });
   if (!outcome.ok) throw outcome.error;
+  await refreshMarketplace(ctx);
 }
 
 /** Releases items of a confirmed/handover offer, only while nobody has confirmed receipt yet. */
@@ -346,12 +365,19 @@ export async function cancelConfirmedOffer(ctx: AppContext, traderId: string, of
   const outcome = await withTx<Outcome>(ctx, async (tx) => {
     const { trx } = tx;
     const now = iso(ctx);
+    // Acquire the write lock before inspecting custody; labels already represent parcel movement.
+    await trx.updateTable("offers").set({ updated_at: now }).where("id", "=", offerId).execute();
+    const custody = await trx.selectFrom("custody_deliveries").select("state_json").where("offer_id", "=", offerId).executeTakeFirst();
+    if (custody) {
+      const state = JSON.parse(custody.state_json) as { phase: string; parcels: Record<string, { status: string }> };
+      if (state.phase !== "collecting" || Object.values(state.parcels).some((p) => p.status !== "awaiting_label")) throw conflict("cannot_cancel", "Parcels may have moved; the operator must complete safe returns.");
+    }
     const r = await trx
       .updateTable("offers")
       .set({ status: "canceled", cancel_reason: "Canceled by a participant before handover", updated_at: now })
       .where("id", "=", offerId)
       .where("status", "in", ["confirmed", "handover"])
-      .where((eb) => eb.not(eb.exists(eb.selectFrom("custody_deliveries").select("offer_id").where("offer_id", "=", offerId))))
+
       .where((eb) =>
         eb.not(
           eb.exists(
@@ -364,6 +390,9 @@ export async function cancelConfirmedOffer(ctx: AppContext, traderId: string, of
       const o = await trx.selectFrom("offers").select("status").where("id", "=", offerId).executeTakeFirstOrThrow();
       return { ok: false, error: conflict("cannot_cancel", `This offer is ${o.status} or already partly handed over, so it cannot be canceled here.`, { status: o.status }) };
     }
+    await trx.deleteFrom("custody_deliveries").where("offer_id", "=", offerId).execute();
+    const cooldown = new Date(ctx.clock().getTime() + 24 * 3_600_000).toISOString();
+    await trx.insertInto("trader_preferences").values({ trader_id: traderId, wants_json: null, courier_json: null, cooldown_until: cooldown }).onConflict((oc) => oc.column("trader_id").doUpdateSet({ cooldown_until: cooldown })).execute();
     const ps = await trx.selectFrom("offer_participants").select(["trader_id", "give_listing_id"]).where("offer_id", "=", offerId).orderBy("position").execute();
     await trx
       .updateTable("listings")
@@ -375,6 +404,7 @@ export async function cancelConfirmedOffer(ctx: AppContext, traderId: string, of
     return { ok: true };
   });
   if (!outcome.ok) throw outcome.error;
+  await refreshMarketplace(ctx);
 }
 
 async function expireInTx(tx: Tx, ctx: AppContext, offerId: string): Promise<boolean> {

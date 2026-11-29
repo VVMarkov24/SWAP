@@ -8,7 +8,7 @@ import { setWants } from "../src/services/listings";
 import { acceptOffer, createOfferFromOption, declineOffer, getOfferForTrader, listOffersForTrader } from "../src/services/offers";
 import { listNotifications } from "../src/services/notifications";
 import { MockValuationProvider } from "../src/valuation/mock";
-import { sharedCustody } from "./helpers/custody";
+import { configurePilot, sharedCustody } from "./helpers/custody";
 import { PNG, makeCtx, multipartBody, publish, trader } from "./helpers/fixtures";
 import type { AppContext } from "../src/context";
 
@@ -259,84 +259,43 @@ describe("offers", () => {
     const a1 = await publish(ctx, A.trader.id, "a1", [100, 120]);
     const b1 = await publish(ctx, B.trader.id, "b1", [100, 120]);
     const c1 = await publish(ctx, C.trader.id, "c1", [100, 120]);
+    await configurePilot(ctx, [A.trader.id, B.trader.id, C.trader.id]);
     await like(B.trader.id, b1, [a1]);
-    await like(C.trader.id, c1, [a1]);
-    await like(A.trader.id, a1, [c1, b1]); // creates both offers; A ranks C's item first
+    await like(C.trader.id, c1, [b1]);
+    await like(A.trader.id, a1, [c1, b1]);
     return { A: A.trader.id, B: B.trader.id, C: C.trader.id, a1, b1, c1 };
   }
 
-  it("shows every 2-person option, ranked by the trader's own ranking", async () => {
+  it("shows one feasible three-person courier option despite an available pair", async () => {
     const s = await shared();
     const offers = await listOffersForTrader(ctx, s.A, "open");
-    expect(offers).toHaveLength(2);
-    expect(offers.map((o) => o.you.receives.id)).toEqual([s.c1, s.b1]);
-    expect(offers[0]!.includesTestParticipants).toBe(true);
-    expect(offers[0]!.valueFairness.isEstimate).toBe(true);
-    expect(await types(s.A)).toEqual(expect.arrayContaining(["offer_new"]));
+    expect(offers).toHaveLength(1);
+    expect(offers[0]).toMatchObject({ size: 3, includesTestParticipants: true, you: { receives: { id: s.c1 } } });
+    expect(await types(s.A)).toContain("offer_new");
   });
 
-  it("re-ranks existing open offers without losing an acceptance", async () => {
+  it("re-ranks an exclusive offer without losing its existing acceptance", async () => {
     const s = await shared();
     const [first] = await listOffersForTrader(ctx, s.A, "open");
-    // Historical acceptance must survive a ranking update even though new two-person accepts are gated.
     await ctx.db.updateTable("offer_participants").set({ decision: "accepted" }).where("offer_id", "=", first!.id).where("trader_id", "=", s.A).execute();
     await like(s.A, s.a1, [s.b1, s.c1]);
-
-    const offers = await listOffersForTrader(ctx, s.A, "open");
-    expect(offers.map((offer) => offer.you.receives.id)).toEqual([s.b1, s.c1]);
-    expect(offers[1]).toMatchObject({ id: first!.id, you: { decision: "accepted" } });
+    expect(await listOffersForTrader(ctx, s.A, "open")).toMatchObject([{ id: first!.id, you: { decision: "accepted" } }]);
   });
 
-  it("discards a stale matching result if someone removes a like before the offer is written", async () => {
+  it("discards a stale cycle after someone removes an explicit pick", async () => {
     const s = await shared();
     const { previewOptions } = await import("../src/services/matching");
     const { options } = await previewOptions(ctx, s.A);
-    const staleOption = options.find((option) => option.participantIds.includes(s.C))!;
-    expect(staleOption).toBeDefined();
-
-    await like(s.A, s.a1, [s.b1]);
-    expect(await createOfferFromOption(ctx, staleOption)).toBeNull();
-    expect(await listOffersForTrader(ctx, s.C, "open")).toEqual([]);
-    expect((await types(s.C)).filter((type) => type === "offer_new")).toHaveLength(1);
-  });
-
-  it("offers a longer trade after the last eligible pair is declined", async () => {
-    const [A, B, C, D] = await Promise.all(["A", "B", "C", "D"].map((name) => trader(ctx, name)));
-    const a1 = await publish(ctx, A!.trader.id, "a1", [100, 120]);
-    const b1 = await publish(ctx, B!.trader.id, "b1", [100, 120]);
-    const c1 = await publish(ctx, C!.trader.id, "c1", [100, 120]);
-    const d1 = await publish(ctx, D!.trader.id, "d1", [100, 120]);
-    await like(A!.trader.id, a1, [b1]);
-    await like(B!.trader.id, b1, [a1]);
-    await like(C!.trader.id, c1, [d1]);
-    await like(D!.trader.id, d1, [c1]);
-    await like(A!.trader.id, a1, [b1, c1]);
-    await like(C!.trader.id, c1, [d1, b1]);
-
-    const [pair] = await listOffersForTrader(ctx, A!.trader.id, "open");
-    expect(pair?.size).toBe(2);
-    expect(await listOffersForTrader(ctx, A!.trader.id, "open")).toHaveLength(1);
-    const app = await buildApp(ctx);
-    try {
-      const response = await app.inject({
-        method: "POST", url: `/offers/${pair!.id}/decline`,
-        headers: { authorization: `Bearer ${B!.token}` },
-      });
-      expect(response.statusCode).toBe(200);
-      const next = await listOffersForTrader(ctx, A!.trader.id, "open");
-      expect(next.map((offer) => offer.size)).toEqual([3]);
-      expect(next[0]?.you.receives.id).toBe(c1);
-    } finally {
-      await app.close();
-    }
+    expect(options).toHaveLength(1);
+    await like(s.A, s.a1, []);
+    expect(await createOfferFromOption(ctx, options[0]!)).toBeNull();
+    expect(await listOffersForTrader(ctx, s.A, "open")).toEqual([]);
   });
 
   it("first consented custody offer accepted by everyone wins; the one sharing an item is canceled", async () => {
     const s = await sharedCustody(ctx);
-    for (const id of [s.withB, s.withC]) {
-      await acceptOffer(ctx, s.A, id);
-      await acceptOffer(ctx, s.D, id);
-    }
+    // Restored pre-upgrade decisions exercise the last-accept reservation race.
+    await ctx.db.updateTable("offer_participants").set({ decision: "accepted" }).where("offer_id", "in", [s.withB, s.withC]).where("trader_id", "in", [s.A, s.D]).execute();
     await acceptOffer(ctx, s.B, s.withB);
     const winner = await getOfferForTrader(ctx, s.A, s.withB);
     const loser = await getOfferForTrader(ctx, s.A, s.withC);
@@ -350,13 +309,11 @@ describe("offers", () => {
     await expect(acceptOffer(ctx, s.B, s.withB)).rejects.toMatchObject({ code: "offer_not_open" });
   });
 
-  it("declining cancels only that offer", async () => {
+  it("does not recreate a declined exclusive cycle", async () => {
     const s = await shared();
-    const [x, y] = await listOffersForTrader(ctx, s.A, "open");
+    const [x] = await listOffersForTrader(ctx, s.A, "open");
     await declineOffer(ctx, s.C, x!.id);
     expect((await getOfferForTrader(ctx, s.A, x!.id)).status).toBe("declined");
-    expect((await getOfferForTrader(ctx, s.A, y!.id)).status).toBe("open");
-    // a declined cycle is not proposed again by the global pass
     const { runGlobal } = await import("../src/services/matching");
     expect(await runGlobal(ctx)).toEqual([]);
   });
@@ -366,6 +323,7 @@ describe("offers", () => {
     const a1 = await publish(ctx, A.trader.id, "a1", [100, 120]);
     const b1 = await publish(ctx, B.trader.id, "b1", [100, 120]);
     const c1 = await publish(ctx, C.trader.id, "c1", [100, 120]);
+    await configurePilot(ctx, [A.trader.id, B.trader.id, C.trader.id]);
     await like(A.trader.id, a1, [b1]);
     await like(B.trader.id, b1, [c1]);
     await like(C.trader.id, c1, [a1]);
@@ -382,7 +340,7 @@ describe("offers", () => {
     expect(result.likes).toEqual([s.c1, s.b1]);
     await setWants(ctx, s.A, s.a1, { likes: [s.c1], request: "" });
     await expect(like(s.A, s.a1, [s.c1, s.b1])).rejects.toMatchObject({ code: "invalid_likes" });
-    expect((await listOffersForTrader(ctx, s.A, "open")).map((offer) => offer.you.receives.id)).toEqual([s.c1]);
+    expect(await listOffersForTrader(ctx, s.A, "open")).toEqual([]);
   });
 
   it("withdrawing an item cancels offers that include it", async () => {
@@ -395,7 +353,11 @@ describe("offers", () => {
 
   it("handover: codes go to the giver, 5 wrong tries lock the receiver, correct codes complete the swap", async () => {
     const s = await shared();
-    const [, y] = await listOffersForTrader(ctx, s.A, "open"); // A <-> B
+    const [y] = await listOffersForTrader(ctx, s.A, "open");
+    // Historical two-person meetup snapshot; no current route creates or arranges it.
+    await ctx.db.deleteFrom("offer_participants").where("offer_id", "=", y!.id).where("trader_id", "=", s.C).execute();
+    await ctx.db.updateTable("offer_participants").set({ receive_listing_id: s.b1, receive_from_id: s.B, give_to_id: s.B }).where("offer_id", "=", y!.id).where("trader_id", "=", s.A).execute();
+    await ctx.db.updateTable("offer_participants").set({ receive_listing_id: s.a1, receive_from_id: s.A, give_to_id: s.A }).where("offer_id", "=", y!.id).where("trader_id", "=", s.B).execute();
     // Restored pre-migration snapshot: already arranged handovers retain their receipt codes.
     await ctx.db.updateTable("offers").set({ status: "handover", handover_method: "meetup", handover_json: JSON.stringify({ place: "Sea Garden entrance", at: "2030-01-01T10:00:00Z" }) }).where("id", "=", y!.id).execute();
     for (const [id, code] of [[s.A, "1234"], [s.B, "5678"]]) await ctx.db.updateTable("offer_participants").set({ decision: "accepted", handover_code: code! }).where("offer_id", "=", y!.id).where("trader_id", "=", id!).execute();
