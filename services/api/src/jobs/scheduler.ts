@@ -1,3 +1,4 @@
+import { finalizePendingDeletions } from "../services/trust";
 import type { AppContext } from "../context";
 import { expireCustodyDeadlines } from "../services/delivery";
 import { runGlobal } from "../services/matching";
@@ -34,6 +35,7 @@ export function startScheduler(ctx: AppContext): { stop(): void } {
     await processDueEstimateReviews(ctx);
   });
   every(ctx.config.valuation.pollMs, "custody deadlines", () => expireCustodyDeadlines(ctx));
+  every(Math.max(1000, ctx.config.valuation.pollMs), "account deletions", () => finalizePendingDeletions(ctx));
   if (ctx.config.matchIntervalMs > 0) {
     every(ctx.config.matchIntervalMs, "matching pass", async () => {
       await expireDueOffers(ctx);

@@ -168,7 +168,7 @@ export async function operatorDelivery(ctx: AppContext, traderId: string, offerI
   const participants = await ctx.db.selectFrom("offer_participants").select(["trader_id", "give_listing_id", "receive_listing_id", "give_to_id", "receive_from_id"]).where("offer_id", "=", offerId).execute();
   const listings = await ctx.db.selectFrom("listings").select(["id", "title", "description", "brand", "model", "declared_defects"]).where("id", "in", participants.map((p) => p.give_listing_id)).execute();
   const media = await ctx.db.selectFrom("media").select(["id", "listing_id", "kind"]).where("listing_id", "in", listings.map((l) => l.id)).execute();
-  return { offerId, version: row.version, ...readState(row.state_json), participants, listings: listings.map((l) => ({ ...l, declared_defects: JSON.parse(l.declared_defects) as unknown, media: media.filter((m) => m.listing_id === l.id).map((m) => ({ id: m.id, kind: m.kind, url: `/media/${m.id}` })) })), events };
+  return { offerId, version: row.version, ...readState(row.state_json), participants, listings: listings.map((l) => ({ ...l, declared_defects: JSON.parse(l.declared_defects) as unknown, media: media.filter((m) => m.listing_id === l.id).map((m) => ({ id: m.id, kind: m.kind, url: `/admin/media/${m.id}` })) })), events };
 }
 function beginReturn(state: CustodyState, reason: string) {
   state.issueReason = reason;

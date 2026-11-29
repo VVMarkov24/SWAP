@@ -173,6 +173,13 @@ export interface NotificationsTable {
 }
 
 export interface Database {
+  trader_safety: { trader_id: string; status: "active" | "suspended" | "deletion_pending" | "deleted"; updated_at: string };
+  listing_moderation: { listing_id: string; hidden: number; updated_at: string };
+  trader_blocks: { blocker_id: string; blocked_id: string; created_at: string };
+  safety_reports: { id: string; reporter_id: string; target_type: "trader" | "listing"; target_id: string; reason: string; created_at: string };
+  ai_spend: { id: Generated<number>; day: string; owner_id: string; reserved_usd: number; actual_usd: number | null };
+  deleted_media: { path: string };
+  account_deletion_requests: { trader_id: string; receipt_hash: string; status: "pending" | "completed"; requested_at: string; completed_at: string | null };
   trader_preferences: { trader_id: string; wants_json: string | null; courier_json: string | null; cooldown_until: string | null };
   custody_deliveries: { offer_id: string; version: number; state_json: string; updated_at: string };
   custody_events: { event_id: string; offer_id: string; actor_id: string | null; type: string; request_json: string; created_at: string };

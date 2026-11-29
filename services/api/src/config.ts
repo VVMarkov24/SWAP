@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isIP } from "node:net";
 import { resolve } from "node:path";
 import { loadConfig as loadVerifierConfig, type VerifierConfig } from "@swap/verifier";
 import type { MatchConfig } from "./matching/types";
@@ -27,6 +28,12 @@ export const custodyPilotSchema = z.object({
 }).strict().refine((p) => new Set(p.pickupOffices.map((o) => `${o.carrier}:${o.officeId}`)).size === p.pickupOffices.length, "Pickup offices must be unique");
 export type CustodyPilot = z.infer<typeof custodyPilotSchema>;
 
+const trustedProxies = z.string().default("").transform((s) => s.split(",").map((v) => v.trim()).filter(Boolean)).pipe(z.array(z.string().refine((v) => {
+  const [ip, prefix, extra] = v.split("/");
+  const version = isIP(ip ?? "");
+  return !extra && !!version && (prefix === undefined || /^\d+$/.test(prefix) && Number(prefix) >= (version === 4 ? 8 : 32) && Number(prefix) <= (version === 4 ? 32 : 128));
+}, "Use an explicit IP or bounded CIDR (IPv4 /8..32, IPv6 /32..128), never hop counts or trust-all")).max(32));
+const serviceKey = z.preprocess((v) => typeof v === "string" && !v.trim() ? undefined : v, z.string().trim().min(32).max(256).optional());
 const envSchema = z.object({
   HOST: z.string().default("127.0.0.1"),
   PORT: int(8787, 0),
@@ -61,6 +68,10 @@ const envSchema = z.object({
   RATE_LIMIT_SUBMIT_PER_MIN: int(6, 1),
   RATE_LIMIT_VALUATION_REPORTS_PER_MIN: int(5, 1),
   RATE_LIMIT_AUTH_PER_MIN: int(20, 1),
+  SWAP_TRUSTED_PROXIES: trustedProxies,
+  SWAP_ADMIN_API_KEY: serviceKey,
+  SWAP_OPERATOR_API_KEY: serviceKey,
+  SWAP_OPERATOR_TRADER_ID: z.preprocess((v) => v === "" ? undefined : v, z.string().uuid().optional()),
   SWAP_ADMIN_TRADER_IDS: z.string().default("").transform((s) => [...new Set(s.split(",").map((id) => id.trim()).filter(Boolean))]),
 });
 
@@ -85,6 +96,10 @@ export type Config = {
     maxFrames: number;
   };
   rateLimit: { uploadsPerMin: number; submitPerMin: number; valuationReportsPerMin: number; authPerMin: number };
+  trustedProxies: string[];
+  adminApiKey?: string;
+  operatorApiKey?: string;
+  operatorTraderId?: string;
   adminTraderIds: string[];
   custodyPilot?: CustodyPilot;
   demoCourier?: boolean;
@@ -112,6 +127,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   }) : env.SWAP_CUSTODY_PILOT?.trim()
     ? custodyPilotSchema.parse(JSON.parse(env.SWAP_CUSTODY_PILOT)) : undefined;
   if (custodyPilot && !demo && e.SWAP_ADMIN_TRADER_IDS.length === 0) throw new Error("SWAP_CUSTODY_PILOT requires configured SWAP_ADMIN_TRADER_IDS operators.");
+  if (!!e.SWAP_OPERATOR_API_KEY !== !!e.SWAP_OPERATOR_TRADER_ID) throw new Error("Configure both SWAP_OPERATOR_API_KEY and SWAP_OPERATOR_TRADER_ID.");
+  if (e.SWAP_OPERATOR_TRADER_ID && !e.SWAP_ADMIN_TRADER_IDS.includes(e.SWAP_OPERATOR_TRADER_ID)) throw new Error("SWAP_OPERATOR_TRADER_ID must be allowlisted in SWAP_ADMIN_TRADER_IDS.");
+  if (e.SWAP_ADMIN_API_KEY && e.SWAP_ADMIN_API_KEY === e.SWAP_OPERATOR_API_KEY) throw new Error("Moderation and custody operator credentials must be different.");
+  if (custodyPilot && !demo && !e.SWAP_OPERATOR_API_KEY) throw new Error("SWAP_CUSTODY_PILOT requires a separate SWAP_OPERATOR_API_KEY and SWAP_OPERATOR_TRADER_ID.");
   let verifier: Config["verifier"];
   if (e.VALUATION_PROVIDER === "verifier") {
     const apiKey = env.ANTHROPIC_API_KEY?.trim();
@@ -146,6 +165,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     matchIntervalMs: e.MATCH_INTERVAL_MS,
     offerTtlHours: e.OFFER_TTL_HOURS,
     adminTraderIds: e.SWAP_ADMIN_TRADER_IDS,
+    trustedProxies: e.SWAP_TRUSTED_PROXIES,
+    adminApiKey: e.SWAP_ADMIN_API_KEY,
+    operatorApiKey: e.SWAP_OPERATOR_API_KEY,
+    operatorTraderId: e.SWAP_OPERATOR_TRADER_ID,
     custodyPilot,
     demoCourier: demo,
     upload: {

@@ -90,8 +90,8 @@ describe("courier custody safety", () => {
       const url = `/admin/offers/${t.offerId}/delivery/events`;
       const payload = { eventId: randomUUID(), expectedVersion: (await t.view()).version, type: "received", traderId: t.s.A, note: "spoof" };
       expect((await app.inject({ method: "POST", url, payload })).statusCode).toBe(401);
-      expect((await app.inject({ method: "POST", url, payload, headers: { authorization: `Bearer ${t.s.accounts[0]!.token}` } })).statusCode).toBe(403);
-      expect((await app.inject({ method: "GET", url: `/admin/offers/${t.offerId}/delivery`, headers: { authorization: `Bearer ${t.s.operator.token}` } })).statusCode).toBe(200);
+      expect((await app.inject({ method: "POST", url, payload, headers: { authorization: `Bearer ${t.s.accounts[0]!.token}` } })).statusCode).toBe(401);
+      expect((await app.inject({ method: "GET", url: `/admin/offers/${t.offerId}/delivery`, headers: { authorization: `Bearer ${t.ctx.config.operatorApiKey}` } })).statusCode).toBe(200);
     } finally { await app.close(); }
   });
 

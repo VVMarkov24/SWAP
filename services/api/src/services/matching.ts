@@ -6,6 +6,7 @@ import { iso, withTx } from "../context";
 import { cancelOpenOffers } from "./offers";
 import type { Option } from "../matching/types";
 import type { Wants } from "./preferences";
+import { unsafeParticipants } from "./trust-policy";
 import { createOfferFromOption } from "./offers";
 
 /**
@@ -28,6 +29,8 @@ export async function loadGraph(ctx: AppContext): Promise<MatchGraph> {
     .selectFrom("listings")
     .select(["id", "owner_id", "value_low", "value_high", "value_currency"])
     .where("status", "=", "published")
+    .where((eb) => eb.not(eb.exists(eb.selectFrom("trader_safety").select("trader_id").whereRef("trader_id", "=", "listings.owner_id").where("status", "!=", "active"))))
+    .where((eb) => eb.not(eb.exists(eb.selectFrom("listing_moderation").select("listing_id").whereRef("listing_id", "=", "listings.id").where("hidden", "=", 1))))
     .where((eb) => eb.not(eb.exists(eb.selectFrom("valuation_jobs").select("valuation_jobs.id").whereRef("valuation_jobs.listing_id", "=", "listings.id").whereRef("valuation_jobs.listing_version", "=", "listings.version").where("valuation_jobs.status", "in", ["queued", "running"]))))
     .orderBy("id")
     .execute();
@@ -54,7 +57,10 @@ export async function loadGraph(ctx: AppContext): Promise<MatchGraph> {
 
 /** Ranked options for a trader, computed now. Nothing is persisted. */
 export async function previewOptions(ctx: AppContext, traderId: string): Promise<SearchResult> {
-  return findOptionsForTrader(await loadGraph(ctx), traderId, { ...ctx.config.match, minCycleLength: 3, maxCycleLength: Math.min(5, ctx.config.match.maxCycleLength) });
+  const result = findOptionsForTrader(await loadGraph(ctx), traderId, { ...ctx.config.match, minCycleLength: 3, maxCycleLength: Math.min(5, ctx.config.match.maxCycleLength) });
+  result.options = await safeOptions(ctx, result.options);
+  result.totalFound = result.options.length;
+  return result;
 }
 
 /** Choose a disjoint global assignment. Maximize represented traders, then prefer three-person loops.
@@ -109,7 +115,8 @@ async function reconcileOpen(ctx: AppContext): Promise<void> {
       const participants = ps.filter((p) => p.offer_id === row.id);
       const pilot = ctx.config.custodyPilot;
       const eligible = !!pilot && ctx.config.adminTraderIds.length > 0 && (pilot.traderIds.length === 0 || participants.every((p) => pilot.traderIds.includes(p.trader_id)));
-      if (!eligible || row.size < 3 || row.size > 5 || row.expires_at <= iso(ctx) || participants.some((p) => !ready.has(p.give_listing_id) || cooled.has(p.trader_id) || usedItems.has(p.give_listing_id) || usedPeople.has(p.trader_id))) {
+      const hidden = await tx.trx.selectFrom("listing_moderation").select("listing_id").where("listing_id", "in", participants.map((p) => p.give_listing_id)).where("hidden", "=", 1).executeTakeFirst();
+      if (hidden || await unsafeParticipants(tx.trx, participants.map((p) => p.trader_id)) || !eligible || row.size < 3 || row.size > 5 || row.expires_at <= iso(ctx) || participants.some((p) => !ready.has(p.give_listing_id) || cooled.has(p.trader_id) || usedItems.has(p.give_listing_id) || usedPeople.has(p.trader_id))) {
         await cancelOpenOffers(tx, ctx, [row.id], "Superseded by a feasible exclusive courier assignment");
       } else for (const p of participants) { usedItems.add(p.give_listing_id); usedPeople.add(p.trader_id); }
     }
@@ -128,7 +135,7 @@ export function runGlobal(ctx: AppContext): Promise<string[]> {
     const occupied = new Set(open.filter((p) => pinnedIds.has(p.offer_id)).map((p) => p.trader_id));
     graph.nodes = graph.nodes.filter((n) => !occupied.has(n.ownerId));
     const { options } = generateAllOptions(graph, { ...ctx.config.match, minCycleLength: 3, maxCycleLength: Math.min(5, ctx.config.match.maxCycleLength) });
-    const selected = selectAssignment(options, ctx.config.match.searchBudget);
+    const selected = selectAssignment(await safeOptions(ctx, options), ctx.config.match.searchBudget);
     const signatures = new Set(selected.map((o) => o.signature));
     const superseded = [...new Set(open.filter((p) => !pinnedIds.has(p.offer_id) && !signatures.has(p.signature)).map((p) => p.offer_id))];
     if (superseded.length) await withTx(ctx, (tx) => cancelOpenOffers(tx, ctx, superseded, "A better exclusive courier assignment became available"));
@@ -160,4 +167,9 @@ export function refreshMarketplace(ctx: AppContext): Promise<void> {
   })().finally(() => { refreshes.delete(ctx); });
   refreshes.set(ctx, task);
   return task;
+}
+
+async function safeOptions(ctx: AppContext, options: Option[]): Promise<Option[]> {
+  const blocks = await ctx.db.selectFrom("trader_blocks").select(["blocker_id", "blocked_id"]).execute();
+  return options.filter((o) => !blocks.some((b) => o.participantIds.includes(b.blocker_id) && o.participantIds.includes(b.blocked_id)));
 }
