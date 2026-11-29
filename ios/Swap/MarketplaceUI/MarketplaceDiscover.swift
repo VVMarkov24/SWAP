@@ -23,7 +23,6 @@ private struct MarketplaceWantsCandidate: WantsListing {
 
 private struct PendingMarketplacePick {
     let listing: MarketplaceListing
-    let offeredListingID: String
 }
 
 struct MarketplaceWantsScreen: View {
@@ -64,14 +63,13 @@ struct MarketplaceWantsScreen: View {
             searchCard
             suggestionsSection
             mysteryCard
-            if let offered {
-                savedPicks(for: offered)
-            } else {
+            savedPicks
+            if offered == nil && !rank.isEmpty {
                 MarketCard {
-                    MarketHeading(title: "Found something you like?")
-                    Text("Offer an item of your own to start saving picks for a swap.")
+                    MarketHeading(title: "Your picks are ready")
+                    Text("Add something you’d give so SWAP can look for a trade.")
                         .foregroundStyle(Color.stone)
-                    Button("Offer an item") { navigation.tab = .myItem }
+                    Button("Add your item") { navigation.tab = .myItem }
                         .buttonStyle(FirstRunButtonStyle())
                 }
             }
@@ -85,8 +83,20 @@ struct MarketplaceWantsScreen: View {
             await revealMystery(ticket: ticket)
         }
         .task(id: rank) { await loadSavedDetails() }
-        .onAppear { loadFromServer(); ai.prewarm() }
-        .onDisappear { clearSearch(); mysteryID = nil }
+        .onAppear {
+            loadFromServer()
+            ai.prewarm()
+            if let initialRequest = navigation.wantsRequest {
+                navigation.wantsRequest = nil
+                request = initialRequest
+                startSearch()
+            }
+        }
+        .onDisappear {
+            if request != store.accountWants.request { persistWants() }
+            clearSearch()
+            mysteryID = nil
+        }
         .onChange(of: offered?.id) { _, _ in
             clearSearch()
             pendingPick = nil
@@ -96,8 +106,14 @@ struct MarketplaceWantsScreen: View {
             mysteryMessage = nil
             loadFromServer()
         }
-        .onChange(of: offered?.wants?.likes) { _, _ in if !edited { loadFromServer() } }
-        .onChange(of: offered?.wants?.request) { _, _ in if !edited { loadFromServer() } }
+        .onChange(of: store.accountWants.likes) { _, _ in loadFromServer() }
+        .onChange(of: store.accountWants.request) { _, _ in loadFromServer() }
+        .task(id: request) {
+            guard loadedListingID == "account", request != store.accountWants.request, request.count <= 500 else { return }
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            guard !Task.isCancelled else { return }
+            persistWants()
+        }
         .sheet(item: $details, onDismiss: commitPendingPick) { listing in
             listingDetails(listing)
         }
@@ -108,23 +124,28 @@ struct MarketplaceWantsScreen: View {
 
     private var searchCard: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if let offered {
-                Picker("Picking for", selection: Binding(
-                    get: { offered.id }, set: { navigation.wantsListingID = $0 }
-                )) {
-                    ForEach(store.wantListings) { item in Text(item.title).tag(item.id) }
+            HStack(alignment: .top, spacing: 8) {
+                TextField("What would you like?", text: $request, axis: .vertical)
+                    .lineLimit(2...4)
+                    .focused($requestFocused)
+                    .accessibilityIdentifier("market-wants-request")
+                    .onChange(of: request) { _, new in
+                        if nonempty(new) != submittedRequest { clearSearch() }
+                        if new != store.accountWants.request { edited = true }
+                    }
+                if !request.isEmpty {
+                    Button {
+                        request = ""
+                        requestFocused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.stone)
+                    .accessibilityLabel("Clear search")
                 }
-                .tint(Color.emerald)
             }
-            TextField("What would you like?", text: $request, axis: .vertical)
-                .lineLimit(2...4)
-                .marketField()
-                .focused($requestFocused)
-                .accessibilityIdentifier("market-wants-request")
-                .onChange(of: request) { _, new in
-                    if nonempty(new) != submittedRequest { clearSearch() }
-                    if offered != nil && new != (offered?.wants?.request ?? "") { edited = true }
-                }
+            .marketField()
             Button("Suggest items") { startSearch() }
                 .buttonStyle(FirstRunButtonStyle())
                 .disabled(searchID != nil || nonempty(request) == nil || request.count > 500)
@@ -168,7 +189,7 @@ struct MarketplaceWantsScreen: View {
                     Capsule().fill(Color.swapGreen).frame(width: 24, height: 4)
                     MarketHeading(title: available.isEmpty ? "No matches yet" : "Items for you")
                 }
-                Text(available.isEmpty ? "Try a different description or an example search." : "Open an item to check its details. Add only what you’d accept, then save your wants.")
+                Text(available.isEmpty ? "Try a different description or an example search." : "Open an item to check its details. Your picks save automatically.")
                     .foregroundStyle(Color.stone)
             }
             ForEach(Array(available.enumerated()), id: \.element.id) { index, suggestion in
@@ -227,11 +248,19 @@ struct MarketplaceWantsScreen: View {
         }
     }
 
-    private func savedPicks(for offered: MarketplaceListing) -> some View {
+    private var savedPicks: some View {
         Group {
             MarketCard {
                 MarketHeading(title: "Your picks")
-                Text("For \(offered.title)").font(.subheadline).foregroundStyle(Color.stone)
+                if store.wantsSaving {
+                    ProgressView("Saving your picks…").font(.footnote)
+                } else if let error = store.wantsSaveError {
+                    Text(error).font(.footnote).foregroundStyle(Color.clay)
+                    Button("Try saving again") { store.retrySavingWants() }
+                        .frame(minHeight: 44)
+                } else if !rank.isEmpty {
+                    Label("Saved", systemImage: "checkmark").font(.footnote).foregroundStyle(Color.stone)
+                }
                 if rank.isEmpty {
                     Text("Nothing picked yet").font(.subheadline.weight(.semibold))
                     Text("Search above and add an item you’d take.")
@@ -243,19 +272,7 @@ struct MarketplaceWantsScreen: View {
                 rankedItem(id: id, index: index)
                     .transition(reduceMotion ? .opacity : .offset(x: 14).combined(with: .opacity))
             }
-            if edited {
-                Button("Save wants") {
-                    let listingID = offered.id
-                    let likes = rank
-                    let text = request
-                    navigation.run {
-                        try await store.setWants(listingID: listingID, likes: likes, request: text)
-                        if loadedListingID == listingID && rank == likes && request == text { edited = false }
-                    }
-                }
-                .buttonStyle(FirstRunButtonStyle())
-                .disabled(navigation.busy || request.count > 500)
-            }
+
         }
     }
 
@@ -284,6 +301,7 @@ struct MarketplaceWantsScreen: View {
                             rank.removeAll { $0 == id }
                             edited = true
                         }
+                        persistWants()
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
@@ -293,47 +311,49 @@ struct MarketplaceWantsScreen: View {
         }
     }
 
-    @ViewBuilder private func addButton(for listing: MarketplaceListing) -> some View {
-        if let offered {
-            Button("Add to picks") { addPick(listing, forListingID: offered.id) }
-                .buttonStyle(FirstRunButtonStyle(kind: .secondary))
-                .disabled(navigation.busy || rank.count >= maxPicks || rank.contains(listing.id) || listing.status != "published")
-                .accessibilityLabel("Add \(listing.title) to picks")
-        } else {
-            Button("Offer an item to save picks") { navigation.tab = .myItem }
-                .buttonStyle(FirstRunButtonStyle(kind: .secondary))
-        }
+    private func addButton(for listing: MarketplaceListing) -> some View {
+        Button("Add to picks") { addPick(listing) }
+            .buttonStyle(FirstRunButtonStyle(kind: .secondary))
+            .disabled(rank.count >= maxPicks || rank.contains(listing.id) || listing.status != "published")
+            .accessibilityLabel("Add \(listing.title) to picks")
     }
 
     private func listingDetails(_ listing: MarketplaceListing, isMystery: Bool = false) -> some View {
         MarketplaceWantsDetail(listing: listing, isMystery: isMystery,
-                               picked: rank.contains(listing.id), hasOffer: offered != nil, canPick: offered != nil && rank.count < maxPicks,
+                               picked: rank.contains(listing.id), hasOffer: true, canPick: rank.count < maxPicks,
                                onPick: {
-                                   guard let offeredListingID = offered?.id else { return }
-                                   pendingPick = PendingMarketplacePick(listing: listing, offeredListingID: offeredListingID)
+                                   pendingPick = PendingMarketplacePick(listing: listing)
                                }, onOffer: { details = nil; mystery = nil; navigation.tab = .myItem })
     }
 
     private func commitPendingPick() {
         guard let pick = pendingPick else { return }
         pendingPick = nil
-        addPick(pick.listing, forListingID: pick.offeredListingID)
+        addPick(pick.listing)
     }
 
-    private func addPick(_ listing: MarketplaceListing, forListingID listingID: String) {
-        guard offered?.id == listingID, listing.status == "published", listing.owner.id != store.trader?.id,
+    private func addPick(_ listing: MarketplaceListing) {
+        guard listing.status == "published", listing.owner.id != store.trader?.id,
               !rank.contains(listing.id), rank.count < maxPicks else { return }
         withMotion(Motion.snappy) {
             savedDetails[listing.id] = listing
             rank.append(listing.id)
             edited = true
         }
+        persistWants()
+    }
+
+    private func persistWants() {
+        guard request.count <= 500 else { return }
+        store.saveWants(likes: rank, request: request)
+        edited = false
     }
 
     @State private var shouldLoadMore = false
     private func startSearch(loadMore: Bool = false) {
         guard nonempty(request) != nil, searchID == nil else { return }
         requestFocused = false
+        persistWants()
         submittedRequest = nonempty(request)
         shouldLoadMore = loadMore
         suggestions = nil
@@ -388,10 +408,9 @@ struct MarketplaceWantsScreen: View {
     }
 
     private func loadFromServer() {
-        if loadedListingID == offered?.id && edited { return }
-        loadedListingID = offered?.id
-        request = offered?.wants?.request ?? ""
-        rank = offered?.wants?.likes ?? []
+        loadedListingID = "account"
+        request = store.accountWants.request
+        rank = store.accountWants.likes
         edited = false
     }
 
@@ -411,6 +430,7 @@ struct MarketplaceWantsScreen: View {
             rank.swapAt(from, to)
             edited = true
         }
+        persistWants()
     }
 }
 
@@ -419,7 +439,7 @@ private struct MarketplaceWantsRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            MarketplaceThumbnail(path: listing.marketPhoto, category: listing.category, size: 58)
+            MarketplaceThumbnail(path: listing.marketPhoto, category: listing.category, title: listing.title, size: 58)
             VStack(alignment: .leading, spacing: 5) {
                 Text(listing.title).font(.rounded(19, .heavy, relativeTo: .headline))
                 Text(listing.owner.displayName).font(.subheadline).foregroundStyle(Color.stone)
@@ -461,7 +481,7 @@ private struct MarketplaceWantsDetail: View {
             MarketPage(title: nil) {
                 MarketCard {
                     HStack(alignment: .top, spacing: 14) {
-                        MarketplaceThumbnail(path: listing.marketPhoto, category: listing.category, size: 64)
+                        MarketplaceThumbnail(path: listing.marketPhoto, category: listing.category, title: listing.title, size: 64)
                             .modifier(MysteryItemEntrance(enabled: isMystery))
                         VStack(alignment: .leading, spacing: 6) {
                             Text(listing.title)
@@ -488,8 +508,6 @@ private struct MarketplaceWantsDetail: View {
                         }
                         .buttonStyle(FirstRunButtonStyle())
                         .disabled(added || picked || listing.status != "published")
-                        Text("Save wants after closing this item to keep your pick.")
-                            .font(.footnote).foregroundStyle(Color.stone)
                     } else if !hasOffer {
                         Button("Offer an item to save picks", action: onOffer)
                             .buttonStyle(FirstRunButtonStyle(kind: .secondary))

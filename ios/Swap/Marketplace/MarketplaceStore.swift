@@ -9,6 +9,14 @@ final class MarketplaceStore {
     private(set) var myListings: [MarketplaceListing] = []
     private(set) var discover: [MarketplaceListing] = []
     private(set) var offers: [MarketplaceOffer] = []
+    private(set) var accountWants = MarketplaceWants(likes: [], request: "")
+    private(set) var interests: [MarketplaceInterest] = []
+    private(set) var courierSettings = MarketplaceCourierSettings(profile: nil, pickupOffices: [])
+    private(set) var wantsSaving = false
+    private(set) var wantsSaveError: String?
+    private var accountWantsSupported = true
+    private var wantsSaveVersion = 0
+    private var wantsSaveTask: Task<Void, Never>?
     private(set) var notifications: [MarketplaceNotification] = []
     var errorMessage: String?
     var isLoading: Bool { activeOperations > 0 }
@@ -53,6 +61,12 @@ final class MarketplaceStore {
         offers = []
         notifications = []
         nextDiscoverCursor = nil
+        accountWants = MarketplaceWants(likes: [], request: "")
+        interests = []
+        courierSettings = MarketplaceCourierSettings(profile: nil, pickupOffices: [])
+        wantsSaveVersion += 1
+        wantsSaveError = nil
+        wantsSaving = false
         errorMessage = nil
     }
 
@@ -187,6 +201,52 @@ final class MarketplaceStore {
             await refreshAfterMutation()
         }
     }
+    /// Serializes writes so rapid picks cannot be overwritten by an older request.
+    func saveWants(likes: [String], request: String) {
+        accountWants = MarketplaceWants(likes: likes, request: request)
+        wantsSaveVersion += 1
+        let revision = wantsSaveVersion
+        let session = sessionVersion
+        let desired = accountWants
+        let previous = wantsSaveTask
+        wantsSaving = true
+        wantsSaveError = nil
+        wantsSaveTask = Task {
+            await previous?.value
+            guard revision == wantsSaveVersion, session == sessionVersion else { return }
+            do {
+                if accountWantsSupported {
+                    _ = try await client.setAccountWants(likes: desired.likes, request: desired.request)
+                } else if let listing = listingForWants(choosing: nil) {
+                    _ = try await client.setWants(listingID: listing.id, likes: desired.likes, request: desired.request)
+                } else {
+                    throw MarketplaceAPIError(status: 0, code: "wants_update_required", message: "Your marketplace needs an update before it can save picks without an item.")
+                }
+                guard revision == wantsSaveVersion, session == sessionVersion else { return }
+                wantsSaving = false
+            } catch {
+                guard revision == wantsSaveVersion, session == sessionVersion else { return }
+                wantsSaving = false
+                wantsSaveError = error.localizedDescription
+            }
+        }
+    }
+
+    func retrySavingWants() { saveWants(likes: accountWants.likes, request: accountWants.request) }
+
+    func saveCourierProfile(_ profile: MarketplaceCourierProfile) async throws {
+        courierSettings = try await client.setCourierProfile(profile)
+    }
+
+    @discardableResult
+    func publishListing(id: String) async throws -> MarketplaceListing {
+        try await changeListing { try await client.publishListing(id: id) }
+    }
+
+    func consentToSavedDelivery(offerID: String, termsVersion: String) async throws {
+        try await changeOffer { try await client.consentToSavedDelivery(offerID: offerID, termsVersion: termsVersion) }
+    }
+
     func reportValuation(listingID: String, reason: String, suggestedAmount: Double?) async throws {
         try await activity {
             try await client.reportValuation(listingID: listingID, reason: reason, suggestedAmount: suggestedAmount)
@@ -234,8 +294,24 @@ final class MarketplaceStore {
         if refreshDiscover { page = try await client.discover() }
         let swaps = try await client.offers()
         let updates = try await client.notifications(after: notifications.map(\.id).max() ?? 0)
+        let wantsRevision = wantsSaveVersion
+        var savedWants: MarketplaceWants?
+        var incomingInterests: [MarketplaceInterest] = []
+        var savedCourier: MarketplaceCourierSettings?
+        do {
+            savedWants = try await client.accountWants()
+            accountWantsSupported = true
+            incomingInterests = try await client.interests()
+            savedCourier = try await client.courierSettings()
+        } catch let error as MarketplaceAPIError where error.status == 404 {
+            accountWantsSupported = false
+            savedWants = listings.first(where: { $0.wants != nil })?.wants
+        }
         guard version == refreshVersion, isConnected else { return }
         myListings = listings
+        if let savedWants, wantsRevision == wantsSaveVersion, !wantsSaving, wantsSaveError == nil { accountWants = savedWants }
+        interests = incomingInterests
+        if let savedCourier { courierSettings = savedCourier }
         if let page {
             discover = page.items
             nextDiscoverCursor = page.nextCursor

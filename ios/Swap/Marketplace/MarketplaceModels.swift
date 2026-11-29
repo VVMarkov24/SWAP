@@ -50,6 +50,24 @@ struct MarketplaceWants: Codable, Sendable {
     var request: String
 }
 
+struct MarketplaceCourierProfile: Codable, Sendable {
+    var contactName: String
+    var phone: String
+    var pickupOffice: MarketplacePickupOffice
+}
+
+struct MarketplaceCourierSettings: Codable, Sendable {
+    let profile: MarketplaceCourierProfile?
+    let pickupOffices: [MarketplacePickupOffice]
+}
+
+struct MarketplaceInterest: Codable, Identifiable, Sendable {
+    let listing: MarketplaceListingSummary
+    let count: Int
+    let offerIds: [String]
+    var id: String { listing.id }
+}
+
 struct MarketplacePriceSource: Codable, Sendable {
     let title: String
     let url: String
@@ -114,6 +132,7 @@ struct MarketplaceListing: Codable, Identifiable, Sendable {
     let submittedAt: String?
     let wants: MarketplaceWants?
     let valuation: MarketplaceValuation?
+    let estimateStatus: String?
 
     var input: MarketplaceListingInput {
         MarketplaceListingInput(title: title, category: category, description: description, brand: brand, model: model,

@@ -91,6 +91,23 @@ final class MarketplaceClient {
         struct Input: Encodable { let useSuggestedDescription: Bool; let description: String? }
         return try await send("POST", "/listings/\(id)/approve", body: Input(useSuggestedDescription: useSuggestedDescription, description: description))
     }
+    func accountWants() async throws -> MarketplaceWants { try await get("/me/wants") }
+    func setAccountWants(likes: [String], request: String) async throws -> MarketplaceWants {
+        try await send("PUT", "/me/wants", body: MarketplaceWants(likes: likes, request: request))
+    }
+    func interests() async throws -> [MarketplaceInterest] {
+        let page: MarketplacePage<MarketplaceInterest> = try await get("/me/interests")
+        return page.items
+    }
+    func courierSettings() async throws -> MarketplaceCourierSettings { try await get("/me/courier-profile") }
+    func setCourierProfile(_ profile: MarketplaceCourierProfile) async throws -> MarketplaceCourierSettings {
+        try await send("PUT", "/me/courier-profile", body: profile)
+    }
+    func publishListing(id: String) async throws -> MarketplaceListing { try await post("/listings/\(id)/publish") }
+    func consentToSavedDelivery(offerID: String, termsVersion: String) async throws -> MarketplaceOffer {
+        struct Input: Encodable { let termsVersion: String }
+        return try await send("PUT", "/offers/\(offerID)/delivery/consent", body: Input(termsVersion: termsVersion))
+    }
     func wants(listingID: String) async throws -> MarketplaceWants { try await get("/listings/\(listingID)/wants") }
     func setWants(listingID: String, likes: [String], request: String) async throws -> MarketplaceWants {
         try await send("PUT", "/listings/\(listingID)/wants", body: MarketplaceWants(likes: likes, request: request))
