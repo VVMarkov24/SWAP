@@ -109,6 +109,23 @@ describe("C4 courier trade path", () => {
     expect(await listOffersForTrader(t.ctx, t.ids[0]!, "open")).toHaveLength(1);
   });
 
+  it("returns persisted account picks as JSON and round-trips ordinary special characters", async () => {
+    const ctx = await makeCtx(); contexts.push(ctx);
+    const account = await trader(ctx, "Reader");
+    const app = await buildApp(ctx);
+    const headers = { authorization: `Bearer ${account.token}` };
+    const request = 'Books & games — “collector’s” editions < 50€';
+    try {
+      const saved = await app.inject({ method: "PUT", url: "/me/wants", headers, payload: { likes: [], request: `  ${request}  ` } });
+      expect(saved.statusCode).toBe(200);
+      expect(saved.headers["content-type"]).toBe("application/json; charset=utf-8");
+      expect(saved.headers["x-content-type-options"]).toBe("nosniff");
+      expect(saved.json()).toEqual({ likes: [], request });
+      expect((await app.inject({ url: "/me/wants", headers })).json()).toEqual(saved.json());
+      expect(await getAccountWants(ctx, account.trader.id)).toEqual(saved.json());
+    } finally { await app.close(); }
+  });
+
   it("stores ranked account picks before any listing and serves private canonical courier details for reuse", async () => {
     const ctx = await makeCtx(); contexts.push(ctx);
     const a = await trader(ctx, "New trader"), b = await trader(ctx, "Owner");

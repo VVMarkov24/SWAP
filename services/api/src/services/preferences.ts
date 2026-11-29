@@ -32,7 +32,7 @@ export async function setAccountWants(ctx: AppContext, traderId: string, input: 
     for (const p of active.filter((p) => input.likes.includes(p.receive_listing_id))) await tx.trx.updateTable("offer_participants").set({ receive_rank: input.likes.indexOf(p.receive_listing_id) }).where("offer_id", "=", p.offer_id).where("trader_id", "=", traderId).execute();
   });
   await refreshMarketplace(ctx);
-  return input;
+  return getAccountWants(ctx, traderId);
 }
 export function canonicalProfile(ctx: AppContext, input: CourierProfile): CourierProfile {
   const office = ctx.config.custodyPilot?.pickupOffices.find((o) => o.carrier === input.pickupOffice.carrier && o.officeId === input.pickupOffice.officeId && o.officeName === input.pickupOffice.officeName);

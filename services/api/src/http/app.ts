@@ -81,7 +81,10 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     api.post("/me/notifications/read", async (req) => ({ updated: await markRead(ctx, me(req), parse(markReadSchema, req.body).upToId) }));
 
     api.get("/me/wants", async (req) => getAccountWants(ctx, me(req)));
-    api.put("/me/wants", async (req) => setAccountWants(ctx, me(req), parse(wantsSchema, req.body)));
+    api.put("/me/wants", async (req, reply) => {
+      const wants = await setAccountWants(ctx, me(req), parse(wantsSchema, req.body));
+      return reply.type("application/json; charset=utf-8").header("x-content-type-options", "nosniff").send(wants);
+    });
     api.get("/me/interests", async (req) => accountInterests(ctx, me(req)));
     api.get("/me/courier-profile", async (req) => getCourierProfile(ctx, me(req)));
     api.put("/me/courier-profile", async (req) => setCourierProfile(ctx, me(req), parse(courierProfileSchema, req.body)));
