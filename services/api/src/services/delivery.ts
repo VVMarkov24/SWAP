@@ -196,7 +196,12 @@ export async function deliveryEvent(ctx: AppContext, actorId: string, offerId: s
     if (offer.status !== "handover") throw conflict("delivery_not_active", "This delivery is not in custody handover.");
     const state = readState(row.state_json);
     const ps = await tx.trx.selectFrom("offer_participants").selectAll().where("offer_id", "=", offerId).execute();
-    const parcel = "traderId" in input && input.traderId ? state.parcels[input.traderId] : undefined;
+    // Resolve a persisted participant before looking up mutable parcel state. A Map
+    // contains only own JSON entries and cannot resolve an inherited object property.
+    const participant = "traderId" in input && input.traderId ? ps.find((p) => p.trader_id === input.traderId) : undefined;
+    const parcelId = participant ? idParam.parse(participant.trader_id) : undefined;
+    const parcels = new Map(Object.entries(state.parcels));
+    const parcel = parcelId ? parcels.get(parcelId) : undefined;
     const need = (ok: unknown, message: string) => { if (!ok) throw conflict("delivery_transition_invalid", message); };
     if ("traderId" in input && input.traderId && !parcel) throw notFound("Parcel");
     const overdue = ["collecting", "released"].includes(state.phase) && state.intakeDeadlineAt! <= iso(ctx);
@@ -255,6 +260,8 @@ export async function deliveryEvent(ctx: AppContext, actorId: string, offerId: s
         break;
     }
     if (parcel) parcel.updatedAt = iso(ctx);
+    // Object.fromEntries creates own data properties while preserving the existing JSON wire shape.
+    state.parcels = Object.fromEntries(parcels);
     if (state.phase === "returning" && Object.values(state.parcels).every((p) => ["returned", "not_sent"].includes(p.status))) {
       state.phase = "returned";
       itemsReleased = true;

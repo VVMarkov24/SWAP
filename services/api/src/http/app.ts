@@ -49,6 +49,12 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   await app.register(multipart, { limits: { fileSize: ctx.config.upload.maxVideoBytes, files: 1, fields: 10, parts: 12 } });
 
   const limitAuth = limitPerMinute(ctx.config.rateLimit.authPerMin, ctx.clock);
+  const limitAdminAuth = limitPerMinute(ctx.config.rateLimit.serviceAuthPerMin, ctx.clock);
+  const limitOperatorAuth = limitPerMinute(ctx.config.rateLimit.serviceAuthPerMin, ctx.clock);
+  const limitDeletionReceipts = limitPerMinute(ctx.config.rateLimit.deletionReceiptsPerMin, ctx.clock);
+  const limitAccountDeletions = limitPerMinute(ctx.config.rateLimit.accountDeletionsPerMin, ctx.clock);
+  const limitOperatorMedia = limitPerMinute(ctx.config.rateLimit.mediaPerMin, ctx.clock);
+  const limitTraderMedia = limitPerMinute(ctx.config.rateLimit.mediaPerMin, ctx.clock);
   const limitUploads = limitPerMinute(ctx.config.rateLimit.uploadsPerMin, ctx.clock);
   const limitSubmissions = limitPerMinute(ctx.config.rateLimit.submitPerMin, ctx.clock);
   const limitValuationReports = limitPerMinute(ctx.config.rateLimit.valuationReportsPerMin, ctx.clock);
@@ -61,7 +67,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     return reply.code(201).send({ trader: toPublicTrader(trader), token });
   });
 
-  app.get("/account-deletions/:receipt", { logLevel: "silent" }, async (req, reply) => {
+  app.get("/account-deletions/:receipt", { logLevel: "silent", onRequest: async (req) => limitDeletionReceipts(req.ip) }, async (req, reply) => {
     const receipt = parse(z.string().regex(/^[a-f0-9]{64}$/), (req.params as { receipt: string }).receipt);
     const row = await ctx.db.selectFrom("account_deletion_requests").select("status").where("receipt_hash", "=", sha256(receipt)).executeTakeFirst();
     if (!row) throw notFound("Deletion request");
@@ -70,11 +76,19 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
 
   const serviceAuth = (key: string | undefined, req: FastifyRequest) => {
     const token = /^Bearer\s+(\S+)$/.exec(req.headers.authorization ?? "")?.[1];
-    if (!key || !token || !timingSafeEqual(Buffer.from(sha256(key), "hex"), Buffer.from(sha256(token), "hex"))) throw unauthorized();
+    // Service keys are externally provisioned random credentials, not user passwords.
+    // Compare their bytes directly in constant time; reject unsupported lengths before allocation.
+    if (!key || !token || token.length > 256) throw unauthorized();
+    const expected = Buffer.from(key, "utf8");
+    const supplied = Buffer.from(token, "utf8");
+    if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) throw unauthorized();
   };
   const adminId = (req: FastifyRequest) => parse(idParam, (req.params as { id: string }).id);
   await app.register(async (admin) => {
-    admin.addHook("onRequest", async (req) => serviceAuth(ctx.config.adminApiKey, req));
+    admin.addHook("onRequest", async (req) => {
+      limitAdminAuth(req.ip);
+      serviceAuth(ctx.config.adminApiKey, req);
+    });
     admin.get("/admin/valuation-reports", async (req) => ({ items: await listValuationReports(ctx, parse(valuationReportsQuerySchema, req.query)) }));
     admin.get("/admin/reports", async (req) => {
       const { limit } = parse(z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).strict(), req.query);
@@ -93,6 +107,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   });
   await app.register(async (operator) => {
     operator.addHook("onRequest", async (req) => {
+      limitOperatorAuth(req.ip);
       serviceAuth(ctx.config.operatorApiKey, req);
       if (!ctx.config.operatorTraderId) throw unauthorized();
     });
@@ -101,7 +116,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       await deliveryEvent(ctx, ctx.config.operatorTraderId!, adminId(req), parse(deliveryEventSchema, req.body));
       return operatorDelivery(ctx, ctx.config.operatorTraderId!, adminId(req));
     });
-    operator.get("/admin/media/:id", async (req, reply) => {
+    operator.get("/admin/media/:id", { onRequest: async (req) => limitOperatorMedia(req.ip) }, async (req, reply) => {
       const m = await ctx.db.selectFrom("media").selectAll().where("id", "=", adminId(req)).executeTakeFirst();
       const active = m && await ctx.db.selectFrom("offer_participants").innerJoin("offers", "offers.id", "offer_participants.offer_id").select("offer_id").where("give_listing_id", "=", m.listing_id).where("offers.status", "=", "handover").executeTakeFirst();
       if (!m || !active) throw notFound("Custody media");
@@ -131,7 +146,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       const state = await ctx.db.selectFrom("trader_safety").select("status").where("trader_id", "=", me(req)).executeTakeFirst();
       return { ...toPublicTrader(req.trader), ...(state?.status === "deletion_pending" ? { deletionStatus: "pending" } : {}) };
     });
-    api.delete("/me", async (req, reply) => {
+    api.delete("/me", { onRequest: async (req) => limitAccountDeletions(me(req)) }, async (req, reply) => {
       parse(z.object({}).strict(), req.body ?? {});
       const pending = await requestAccountDeletion(ctx, me(req));
       return pending ? reply.code(202).send(pending) : reply.code(204).send();
@@ -239,7 +254,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       await Promise.all(paths.map((path) => removeStored(ctx.config.uploadDir, path)));
       return reply.code(204).send();
     });
-    api.get("/media/:id", async (req, reply) => {
+    api.get("/media/:id", { onRequest: async (req) => limitTraderMedia(me(req)) }, async (req, reply) => {
       const m = await ctx.db.selectFrom("media").selectAll().where("id", "=", idOf(req)).executeTakeFirst();
       const l = m && (await ctx.db.selectFrom("listings").select(["owner_id", "status"]).where("id", "=", m.listing_id).executeTakeFirst());
       if (!m || !l || (l.owner_id !== me(req) && l.status !== "published" && l.status !== "reserved")) throw notFound("Media");
