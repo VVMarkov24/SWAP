@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,114 +9,77 @@ import { loadConfig } from "./config";
 import { buildApp } from "./http/app";
 import { drainJobs } from "./jobs/valuation";
 import { createTrader } from "./services/traders";
+import type { DeliveryEvent } from "./services/delivery";
 
-const community = [
-  ["Ana", "Mechanical keyboard", [1, 2]],
-  ["Boris", "Portable speaker", [0]],
-  ["Dara", "Headphones", [0]],
-  ["Eli", "Desk lamp", [4]],
-  ["Ivo", "Chess set", [5]],
-  ["Kalin", "Sketching kit", [3]],
-  ["Lora", "Guitar pedal", [7]],
-  ["Mara", "Hiking backpack", [8]],
-  ["Niki", "Board game set", [9]],
-  ["Petar", "Camera tripod", [6]],
-  ["Raya", "Coffee grinder", [11]],
-  ["Simo", "Sports bag", [10]],
-  ["Toni", "Model train", [13]],
-  ["Viki", "Ceramic bowl", []],
-] as const;
-
-// Synthetic placeholder media for the offline smoke test.
+// This entry point runs only in a scratch DB with explicitly synthetic courier evidence.
+// No carrier calls, real operator claims, addresses, payments or parcels are involved.
 const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+s2ioAAAAASUVORK5CYII=", "base64");
 const boundary = "swap-demo-media";
 const upload = Buffer.concat([
-  Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="demo.png"\r\nContent-Type: image/png\r\n\r\n`),
-  pixel,
-  Buffer.from(`\r\n--${boundary}--\r\n`),
+  Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="synthetic.png"\r\nContent-Type: image/png\r\n\r\n`),
+  pixel, Buffer.from(`\r\n--${boundary}--\r\n`),
 ]);
 
-type Offer = {
-  id: string;
-  size: number;
-  status: string;
-  you: { receives: { id: string } };
-  handover?: { codeToShare: string };
-};
-
 async function demo() {
-  const dir = await mkdtemp(join(tmpdir(), "swap-demo-"));
+  const dir = await mkdtemp(join(tmpdir(), "swap-courier-demo-"));
   try {
-    const ctx = await createContext(loadConfig({
-      DATABASE_URL: "sqlite::memory:", UPLOAD_DIR: dir, LOG_LEVEL: "silent", VALUATION_PROVIDER: "mock",
-    }));
+    const ctx = await createContext(loadConfig({ NODE_ENV: "development", SWAP_DEMO_COURIER: "true", DATABASE_URL: "sqlite::memory:", UPLOAD_DIR: dir, LOG_LEVEL: "silent", VALUATION_PROVIDER: "mock" }));
     const app = await buildApp(ctx);
     try {
-      async function call<T>(token: string, { headers, ...request }: InjectOptions): Promise<T> {
+      async function call<T = Record<string, unknown>>(token: string, { headers, ...request }: InjectOptions): Promise<T> {
         const response = await app.inject({ ...request, headers: { ...headers, authorization: `Bearer ${token}` } });
-        assert.ok(response.statusCode < 300, `${request.method} ${request.url}: ${response.body}`);
+        assert.ok(response.statusCode < 300, `${request.method ?? "GET"} ${request.url}: ${response.body}`);
         return response.json<T>();
       }
-
-      const people: { id: string; token: string; listing: string; wants: readonly number[] }[] = [];
-      for (const [displayName, title, wants] of community) {
-        const { token } = await createTrader(ctx, { displayName, isTest: true });
-        const { id } = await call<{ id: string }>(token, {
-          method: "POST", url: "/listings",
-          payload: { title, purchasePrice: { amount: 80, currency: "EUR" }, usageMonths: 6 },
-        });
-        const listing = `/listings/${id}`;
-        await call(token, {
-          method: "POST", url: `${listing}/media`, payload: upload,
-          headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-        });
-        await call(token, { method: "POST", url: `${listing}/submit` });
-        people.push({ id, token, listing, wants });
+      const operator = await createTrader(ctx, { displayName: "SYNTHETIC demo operator", isTest: true });
+      ctx.config.adminTraderIds.push(operator.trader.id);
+      const people = [];
+      for (const name of ["Ana", "Boris", "Dara"]) {
+        const account = await createTrader(ctx, { displayName: `SYNTHETIC ${name}`, isTest: true });
+        people.push({ ...account, listingId: "" });
       }
+      // Wants first: a real pre-listing account pick is saved before the final participant lists anything.
+      for (const [i, p] of people.entries()) {
+        const listing = await call<{ id: string }>(p.token, { method: "POST", url: "/listings", payload: { title: `Synthetic demo item ${i}`, purchasePrice: { amount: 80, currency: "EUR" } } });
+        p.listingId = listing.id;
+        await call(p.token, { method: "POST", url: `/listings/${listing.id}/media`, payload: upload, headers: { "content-type": `multipart/form-data; boundary=${boundary}` } });
+        const published = await call<{ status: string; estimateStatus: string }>(p.token, { method: "POST", url: `/listings/${listing.id}/publish`, payload: {} });
+        assert.equal(published.status, "published"); assert.equal(published.estimateStatus, "pending");
+        if (i === 0) await call(people[2]!.token, { method: "PUT", url: "/me/wants", payload: { likes: [listing.id] } });
+      }
+      for (let i = 0; i < 2; i++) await call(people[i]!.token, { method: "PUT", url: "/me/wants", payload: { likes: [people[(i + 1) % 3]!.listingId] } });
       await drainJobs(ctx);
+      const offers = await call<{ items: { id: string; size: number }[] }>(people[0]!.token, { url: "/me/offers?status=open" });
+      assert.equal(offers.items.length, 1); assert.equal(offers.items[0]!.size, 3);
+      const offerId = offers.items[0]!.id;
       for (const p of people) {
-        const { items } = await call<{ items: { type: string }[] }>(p.token, { url: "/me/notifications" });
-        assert.ok(items.some(({ type }) => type === "valuation_ready"));
-        const { status } = await call<{ status: string }>(p.token, { method: "POST", url: `${p.listing}/approve` });
-        assert.equal(status, "published");
+        await call(p.token, { method: "PUT", url: "/me/courier-profile", payload: { contactName: p.trader.display_name, phone: "synthetic-phone", pickupOffice: ctx.config.custodyPilot!.pickupOffices[0] } });
+        await call(p.token, { method: "PUT", url: `/offers/${offerId}/delivery/consent`, payload: { termsVersion: ctx.config.custodyPilot!.version } });
+        await call(p.token, { method: "POST", url: `/offers/${offerId}/accept` });
       }
+      const operatorUrl = `/admin/offers/${offerId}/delivery`;
+      async function event(body: Record<string, unknown>) {
+        const snapshot = await call<{ version: number }>(operator.token, { url: operatorUrl });
+        await call(operator.token, { method: "POST", url: `${operatorUrl}/events`, payload: { ...body, eventId: randomUUID(), expectedVersion: snapshot.version, note: "SYNTHETIC local demo evidence; no physical event occurred" } as DeliveryEvent });
+      }
+      await event({ type: "fees_approved", payments: people.map((p) => ({ traderId: p.trader.id, basis: "waived", reference: "SYNTHETIC demo waiver", amount: 0, currency: "EUR" })) });
       for (const p of people) {
-        await call(p.token, {
-          method: "PUT", url: `${p.listing}/wants`, payload: { likes: p.wants.map((i) => people[i]!.id) },
-        });
+        await event({ type: "inbound_label", traderId: p.trader.id, carrier: "synthetic-demo", trackingNumber: `DEMO-IN-${p.trader.id}`, instructions: "SIMULATION ONLY; do not send parcels" });
+        await event({ type: "received", traderId: p.trader.id });
+        await event({ type: "passed", traderId: p.trader.id });
       }
-      const offers = (token: string) => call<{ items: Offer[] }>(token, { url: "/me/offers?status=open" });
-      const [ana, boris, dara, eli, , , lora, , , , , , toni] = people;
-      const { items: alternatives } = await offers(ana!.token);
-      assert.deepEqual(alternatives.map((o) => o.you.receives.id), [boris!.id, dara!.id]);
-      assert.deepEqual((await offers(eli!.token)).items.map((o) => o.size), [3]);
-      assert.deepEqual((await offers(lora!.token)).items.map((o) => o.size), [4]);
-      assert.equal((await offers(toni!.token)).items.length, 0);
-
-      const [primary, alternate] = alternatives.map((o) => `/offers/${o.id}`);
-      for (const url of [primary, alternate]) {
-        await call(ana!.token, { method: "POST", url: `${url}/accept` });
+      await event({ type: "release" });
+      for (const p of people) {
+        await event({ type: "outbound", traderId: p.trader.id, carrier: "synthetic-demo", trackingNumber: `DEMO-OUT-${p.trader.id}`, instructions: "SYNTHETIC dispatch" });
+        await event({ type: "delivered", traderId: p.trader.id });
       }
-      assert.equal((await call<Offer>(boris!.token, { method: "POST", url: `${primary}/accept` })).status, "confirmed");
-      assert.equal((await call<Offer>(ana!.token, { url: alternate })).status, "canceled");
-      const meetup = await call<Offer>(ana!.token, {
-        method: "PUT", url: `${primary}/handover`,
-        payload: { method: "meetup", place: "Demo meetup spot", at: new Date(Date.now() + 3600_000).toISOString() },
-      });
-      const other = await call<Offer>(boris!.token, { url: primary });
-      await call(boris!.token, { method: "POST", url: `${primary}/handover/receive`, payload: { code: meetup.handover!.codeToShare } });
-      const completed = await call<Offer>(ana!.token, {
-        method: "POST", url: `${primary}/handover/receive`, payload: { code: other.handover!.codeToShare },
-      });
-      assert.equal(completed.status, "completed");
-      console.log("14 test listings valued and approved. Two competing pairs, a 3-person loop, a 4-person loop, and an unmatched trader verified. One pair completed meetup handover.");
-    } finally {
-      await app.close();
-      await ctx.db.destroy();
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+      for (const p of people) await call(p.token, { method: "POST", url: `/offers/${offerId}/delivery/acknowledge` });
+      const completed = await call<{ status: string; delivery: { phase: string } }>(people[0]!.token, { url: `/offers/${offerId}` });
+      assert.equal(completed.status, "completed"); assert.equal(completed.delivery.phase, "completed");
+      assert.equal((await ctx.db.selectFrom("listings").select("id").where("status", "=", "swapped").execute()).length, 3);
+      await drainJobs(ctx); // Estimates may finish after the swap; a stale job cannot alter custody state.
+      console.log("SYNTHETIC demo: pre-listing picks → photo publication → one 3-person courier offer → saved details/consent → waived fee ledger → intake → inspection → release → dispatch → delivery → acknowledgements → completed. No real parcels, payments or carrier calls.");
+    } finally { await app.close(); await ctx.db.destroy(); }
+  } finally { await rm(dir, { recursive: true, force: true }); }
 }
-
 await demo();

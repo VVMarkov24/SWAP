@@ -1,20 +1,11 @@
 import type { Leg, MatchConfig, MatchGraph, MatchNode, Option, SearchResult } from "./types";
 import { compareValues } from "./value";
 
-/**
- * Matching v2: ranked lists of trade options, not one global optimum.
- *
- * Graph: nodes are published listings. Edge A -> B exists when A's listing explicitly likes B's listing,
- * the owners differ, and the two value ranges are band-compatible (or either side has no estimate).
- * An option is a simple cycle over listings with pairwise distinct owners, length 2..maxCycleLength.
- *
- * Per trader:
- *   1. every 2-cycle through one of their listings, ranked;
- *   2. if there is none (or `alwaysIncludeLonger`), cycles of length 3..maxCycleLength, ranked, appended.
- * Ranking (see `compareOptions`): shorter loop, then fairer values, then the trader's own ranking of what they
- * receive, then listing id order. The result is capped at `maxOptions`.
- *
- * Deterministic: no clock, no randomness, no Map iteration order dependence.
+/** Published listing cycles, built exclusively from explicit trader picks.
+ * Search always includes longer loops, even when a pair edge exists. The current courier service sets
+ * a minimum of three and a maximum of five; pure callers may explicitly select another minimum.
+ * Estimates rank candidates but never veto an explicit edge. Deterministic, bounded search only;
+ * the service chooses and atomically persists the globally disjoint invitation slate.
  */
 
 type Edge = { to: string; rank: number; gap: number | null };
@@ -34,7 +25,7 @@ export function buildEdges(graph: MatchGraph, cfg: MatchConfig): Map<string, Edg
       if (!target || target.id === n.id || target.ownerId === n.ownerId || seen.has(target.id)) return;
       seen.add(target.id);
       const c = compareValues(n.value, target.value, cfg.valueBand);
-      if (c.allowed) out.push({ to: target.id, rank, gap: c.gap });
+      out.push({ to: target.id, rank, gap: c.gap });
     });
     out.sort((a, b) => cmpStr(a.to, b.to));
     edges.set(n.id, out);
@@ -172,12 +163,8 @@ function findPreparedOptions(search: ReturnType<typeof prepareSearch>, traderId:
   const starts = startsByTrader.get(traderId) ?? [];
   const budget = { left: cfg.searchBudget };
   const found = new Map<string, Option>();
-  for (const id of starts) cyclesThrough(id, edges, owner, 2, declined, budget, found);
-
-  if (cfg.maxCycleLength > 2 && (found.size === 0 || cfg.alwaysIncludeLonger)) {
-    for (const id of starts) cyclesThrough(id, edges, owner, cfg.maxCycleLength, declined, budget, found);
-  }
-  const sorted = [...found.values()].sort(compareOptions(traderId));
+  for (const id of starts) cyclesThrough(id, edges, owner, cfg.maxCycleLength, declined, budget, found);
+  const sorted = [...found.values()].filter((o) => o.size >= (cfg.minCycleLength ?? 3)).sort(compareOptions(traderId));
   return {
     options: sorted.slice(0, cfg.maxOptions),
     totalFound: sorted.length,

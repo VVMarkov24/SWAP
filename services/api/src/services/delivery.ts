@@ -7,13 +7,17 @@ import type { OffersTable, OfferParticipantsTable } from "../db/types";
 import { AppError, conflict, notFound } from "../errors";
 import { idParam } from "../schemas";
 
+import { refreshMarketplace } from "./matching";
+import { canonicalProfile, getCourierProfile, saveProfile } from "./preferences";
+
 const text = (max: number) => z.string().trim().min(1).max(max);
-export const deliveryConsentSchema = z.object({
+const fullConsentSchema = z.object({
   termsVersion: text(100),
   pickupOffice: z.object({ carrier: text(80), officeId: text(100), officeName: text(200) }).strict(),
   contactName: text(150), phone: text(40),
 }).strict();
-export type DeliveryConsent = z.infer<typeof deliveryConsentSchema>;
+export const deliveryConsentSchema = z.union([fullConsentSchema, z.object({ termsVersion: text(100) }).strict()]);
+export type DeliveryConsent = z.infer<typeof fullConsentSchema>;
 const shipment = { carrier: text(80), trackingNumber: text(150), instructions: text(2000) };
 const base = { eventId: idParam, expectedVersion: z.number().int().min(0), note: text(2000) };
 export const deliveryEventSchema = z.discriminatedUnion("type", [
@@ -54,7 +58,7 @@ function availability(ctx: AppContext, offer: OffersTable, ps: OfferParticipants
   if (offer.size === 2) return "Two-person courier swaps are unavailable until paired return and Open/Test are verified with the carrier.";
   if (offer.size < 3 || offer.size > 5) return "The staffed custody pilot supports three to five people.";
   if (!ctx.config.custodyPilot || ctx.config.adminTraderIds.length === 0) return "The staffed SWAP custody hub pilot is not enabled. No parcels should be sent.";
-  if (ps.some((p) => !ctx.config.custodyPilot!.traderIds.includes(p.trader_id))) return "This swap includes a trader outside the configured custody pilot.";
+  if (ctx.config.custodyPilot.traderIds.length > 0 && ps.some((p) => !ctx.config.custodyPilot!.traderIds.includes(p.trader_id))) return "This swap includes a trader outside the configured custody pilot.";
   return undefined;
 }
 function publicTerms(pilot: CustodyPilot): CustodyState["terms"] {
@@ -74,7 +78,7 @@ export async function deliveryView(ctx: AppContext, offer: OffersTable, ps: Offe
   const me = ps.find((p) => p.trader_id === viewerId)!;
   const consent = state?.consents[viewerId];
   return {
-    mode: "custody_hub" as const, available: !reason, reason, canCancel: false,
+    mode: "custody_hub" as const, available: !reason, reason, canCancel: !!state && state.phase === "collecting" && Object.values(state.parcels).every((p) => p.status === "awaiting_label"),
     terms: state?.terms ?? publicTerms(ctx.config.custodyPilot!),
     phase: state?.phase ?? "awaiting_consent", version: row?.version ?? 0,
     consentedCount: Object.keys(state?.consents ?? {}).length,
@@ -101,7 +105,10 @@ async function lockOffer(tx: Tx, offerId: string): Promise<OffersTable> {
   if (!offer) throw notFound("Offer");
   return offer;
 }
-export async function consentToDelivery(ctx: AppContext, traderId: string, offerId: string, input: DeliveryConsent): Promise<void> {
+export async function consentToDelivery(ctx: AppContext, traderId: string, offerId: string, request: z.infer<typeof deliveryConsentSchema>): Promise<void> {
+  const saved = "pickupOffice" in request ? request : (await getCourierProfile(ctx, traderId)).profile;
+  if (!saved) throw conflict("courier_profile_required", "Save your courier details before consenting.");
+  const input: DeliveryConsent = { ...canonicalProfile(ctx, saved), termsVersion: request.termsVersion };
   await withTx(ctx, async (tx) => {
     const offer = await lockOffer(tx, offerId);
     const ps = await tx.trx.selectFrom("offer_participants").selectAll().where("offer_id", "=", offerId).execute();
@@ -122,6 +129,7 @@ export async function consentToDelivery(ctx: AppContext, traderId: string, offer
       if (old && JSON.stringify({ ...input, consentedAt: old.consentedAt }) === JSON.stringify(old)) return;
       throw conflict("consent_locked", "Pickup/contact details cannot change after acceptance. Contact the hub.");
     }
+    await saveProfile(tx, traderId, input);
     state.consents[traderId] = { ...input, pickupOffice: canonicalOffice, consentedAt: iso(ctx) };
     await tx.trx.insertInto("custody_deliveries").values({ offer_id: offerId, version: 1, state_json: JSON.stringify(state), updated_at: iso(ctx) })
       .onConflict((oc) => oc.column("offer_id").doUpdateSet({ state_json: JSON.stringify(state), version: (row?.version ?? 0) + 1, updated_at: iso(ctx) })).execute();
@@ -174,6 +182,7 @@ function beginReturn(state: CustodyState, reason: string) {
 }
 export async function deliveryEvent(ctx: AppContext, actorId: string, offerId: string, input: DeliveryEvent): Promise<void> {
   requireDeliveryAdmin(ctx, actorId);
+  let itemsReleased = false;
   await withTx(ctx, async (tx) => {
     const offer = await lockOffer(tx, offerId);
     const previous = await tx.trx.selectFrom("custody_events").selectAll().where("event_id", "=", input.eventId).executeTakeFirst();
@@ -248,6 +257,7 @@ export async function deliveryEvent(ctx: AppContext, actorId: string, offerId: s
     if (parcel) parcel.updatedAt = iso(ctx);
     if (state.phase === "returning" && Object.values(state.parcels).every((p) => ["returned", "not_sent"].includes(p.status))) {
       state.phase = "returned";
+      itemsReleased = true;
       scrubContacts(state);
       await tx.trx.updateTable("offers").set({ status: "canceled", cancel_reason: state.issueReason ?? "Custody intake failed; all parcels safely resolved", updated_at: iso(ctx) }).where("id", "=", offerId).execute();
       await tx.trx.updateTable("listings").set({ status: "published", updated_at: iso(ctx) }).where("id", "in", ps.map((p) => p.give_listing_id)).where("status", "=", "reserved").execute();
@@ -257,6 +267,7 @@ export async function deliveryEvent(ctx: AppContext, actorId: string, offerId: s
     if (count(changed) !== 1) throw conflict("delivery_version_conflict", "Delivery changed. Reload before trying again.");
     await tx.trx.insertInto("custody_events").values({ event_id: input.eventId, offer_id: offerId, actor_id: actorId, type: input.type, request_json: JSON.stringify(input), created_at: iso(ctx) }).execute();
   });
+  if (itemsReleased) await refreshMarketplace(ctx);
 }
 
 /** A participant can freeze movement and ask for help, never attest receipt or inspection. */

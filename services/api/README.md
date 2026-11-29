@@ -15,7 +15,7 @@ pnpm -C services test
 pnpm -C services typecheck
 ```
 
-The API defaults to `http://127.0.0.1:8787` with SQLite and local uploads. The demo uses an isolated temporary store and synthetic listings. It exercises 14 traders, approval notifications, multiple pair offers, longer loops, a losing competing offer and code-confirmed meetup. Mock estimates are generated offline. In the iOS simulator, choose **Join a marketplace** and enter `http://localhost:8787`. Use an HTTPS endpoint for a physical device.
+The API defaults to `http://127.0.0.1:8787` with SQLite and local uploads. The demo uses an isolated temporary store and synthetic listings. It completes one three-person courier loop from account picks and photo publication through consent, fee waivers, intake, inspection, release, dispatch, delivery and recipient acknowledgement; every operator event is clearly synthetic. Mock estimates are generated offline. In the iOS simulator, choose **Join a marketplace** and enter `http://localhost:8787`. Use an HTTPS endpoint for a physical device.
 
 ### Live verification
 
@@ -24,7 +24,7 @@ The API defaults to `http://127.0.0.1:8787` with SQLite and local uploads. The d
 3. Install FFmpeg and put it on `PATH` or set `VERIFIER_FFMPEG_PATH` in the API environment for server-side frame extraction. Clients can upload still frames linked to the video as a fallback when FFmpeg is unavailable.
 4. Start the API and submit a listing with a description and a video. Provide clear photos when useful. Record brand, model, usage time, purchase price and defects when known. The verifier can ask for more detail if the evidence is insufficient.
 
-The verifier combines media and the seller's details, searches for recent product prices, estimates a used-value range, and can suggest revised listing text. An owner notification appears in `GET /me/notifications`. The listing is visible and eligible for matching only after the owner approves the estimate. Sources and valuation reasoning are visible to the owner.
+The verifier combines media and the seller's details, searches for recent product prices, estimates a used-value range, and can suggest revised listing text. An owner notification appears in `GET /me/notifications`. Existing submit/approve clients keep their approval flow. New clients may use `POST /listings/:id/publish` after uploading a photo: publication is immediate and valuation asynchronous, with no owner estimate approval. Current automatic checks temporarily gate matching; terminal unavailable estimates do not require extra owner work. See `docs/api-changes.md` for the additive API contract. Sources and valuation reasoning are visible to the owner.
 
 ### Durable account foundation
 
@@ -41,7 +41,7 @@ Configure `SWAP_ADMIN_TRADER_IDS` as comma-separated trader IDs (see `.env.examp
 `GET /health`, `POST /auth/device` (anonymous token, shown once) | `GET/PATCH /me`, `GET /me/notifications?after=&limit=&unread=`,
 `POST /me/notifications/read` | `POST /listings`, `GET /listings` (browse published, others'), `GET /me/listings`, `GET/PATCH /listings/:id`,
 `POST /listings/:id/media` (multipart: optional fields `kind`, `sourceVideoId`, `atSeconds` BEFORE the file), `DELETE /listings/:id/media/:mediaId`,
-`GET /media/:id`, `POST /listings/:id/{submit,approve,reject,withdraw}`, `GET/PUT /listings/:id/wants` |
+`GET /media/:id`, `POST /listings/:id/{publish,submit,approve,reject,withdraw}`, `GET/PUT /listings/:id/wants` |
 `GET /me/offers?status=`, `POST /me/offers/refresh`, `GET /offers/:id`, `POST /offers/:id/{accept,decline,cancel}`,
 `PUT /offers/:id/handover`, `POST /offers/:id/handover/receive`.
 Errors: `{ "error": { "code", "message", "details?" }, "requestId" }`.

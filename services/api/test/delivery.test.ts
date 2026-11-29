@@ -5,6 +5,7 @@ import type { AppContext } from "../src/context";
 import { buildApp } from "../src/http/app";
 import { acceptOffer, cancelConfirmedOffer, confirmReceived, declineOffer, expireDueOffers, getOfferForTrader, listOffersForTrader, setHandover } from "../src/services/offers";
 import { acknowledgeDelivery, consentToDelivery, deliveryEvent, expireCustodyDeadlines, operatorDelivery, reportDeliveryProblem, type DeliveryEvent } from "../src/services/delivery";
+import { runGlobal } from "../src/services/matching";
 import { setWants, withdrawListing } from "../src/services/listings";
 import { makeCtx, publish, trader } from "./helpers/fixtures";
 import { configurePilot, sharedCustody, testConsent } from "./helpers/custody";
@@ -44,12 +45,8 @@ describe("courier custody safety", () => {
     const a1 = await publish(t.ctx, a.trader.id, "pair a"); const b1 = await publish(t.ctx, b.trader.id, "pair b");
     await setWants(t.ctx, a.trader.id, a1, { likes: [b1], request: "" });
     await setWants(t.ctx, b.trader.id, b1, { likes: [a1], request: "" });
-    const pair = (await listOffersForTrader(t.ctx, a.trader.id, "open"))[0]!;
-    expect(pair.delivery).toMatchObject({ mode: "unavailable", available: false });
-    await expect(acceptOffer(t.ctx, a.trader.id, pair.id)).rejects.toMatchObject({ code: "delivery_unavailable" });
-    t.ctx.config.custodyPilot = undefined;
-    await expect(acceptOffer(t.ctx, t.s.A, t.offerId)).rejects.toMatchObject({ code: "delivery_unavailable" });
-    expect(await t.statuses()).toEqual(["published", "published", "published"]);
+    expect(await listOffersForTrader(t.ctx, a.trader.id, "open")).toEqual([]);
+    expect(await t.ctx.db.selectFrom("listings").select("status").where("id", "in", [a1, b1]).execute()).toEqual([{ status: "published" }, { status: "published" }]);
     expect((await getOfferForTrader(t.ctx, t.s.A, t.offerId)).you.decision).toBe("pending");
     expect(loadConfig({}).custodyPilot).toBeUndefined();
   });
@@ -79,7 +76,7 @@ describe("courier custody safety", () => {
     for (const id of [t.s.D, t.s.B]) { await consentToDelivery(t.ctx, id, t.offerId, testConsent(t.ctx)); await acceptOffer(t.ctx, id, t.offerId); }
     expect(await t.statuses()).toEqual(["reserved", "reserved", "reserved"]);
     const response = await getOfferForTrader(t.ctx, t.s.A, t.offerId);
-    expect(response.delivery).toMatchObject({ phase: "collecting", canCancel: false });
+    expect(response.delivery).toMatchObject({ phase: "collecting", canCancel: true });
     expect(response.handover?.codeToShare).toBeUndefined();
   });
 
@@ -253,10 +250,11 @@ describe("courier custody safety", () => {
     const ids = accounts.map((a) => a.trader.id);
     const listings = await Promise.all(ids.map((id, i) => publish(ctx, id, `Synthetic ring item ${i}`)));
     for (let i = 0; i < size; i++) await setWants(ctx, ids[i]!, listings[i]!, { likes: [listings[(i + 1) % size]!], request: "" });
+    expect(await listOffersForTrader(ctx, ids[0]!, "open")).toEqual([]);
+    await configurePilot(ctx, ids);
+    await runGlobal(ctx);
     const offer = (await listOffersForTrader(ctx, ids[0]!, "open"))[0]!;
     expect(offer.size).toBe(size);
-    await expect(acceptOffer(ctx, ids[0]!, offer.id)).rejects.toMatchObject({ code: "delivery_unavailable" });
-    await configurePilot(ctx, ids);
     for (const id of ids) { await consentToDelivery(ctx, id, offer.id, testConsent(ctx)); await acceptOffer(ctx, id, offer.id); }
     expect((await getOfferForTrader(ctx, ids[0]!, offer.id)).delivery).toMatchObject({ mode: "custody_hub", phase: "collecting", consentedCount: size });
     expect((await ctx.db.selectFrom("listings").select("id").where("id", "in", listings).where("status", "=", "reserved").execute())).toHaveLength(size);

@@ -1,10 +1,11 @@
 import type { ListingStatus, ValuationResult } from "@swap/contracts";
+import { hardBlockReason } from "@swap/verifier/src/safety";
 import type { AppContext, Tx } from "../context";
 import { iso, newId, withTx } from "../context";
 import { conflict, notFound, unprocessable } from "../errors";
 import type { MediaTable } from "../db/types";
 import type { CreateListingInput, PatchListingInput } from "../schemas";
-import { loadMedia, ownerView, publicView, type ListingRow } from "./listing-views";
+import { estimateStatuses, loadMedia, ownerView, parseDefects, publicView, type ListingRow } from "./listing-views";
 import { refreshMarketplace } from "./matching";
 import { cancelOpenOffers, cancelOpenOffersTouching } from "./offers";
 import { getTraders, toPublicTrader } from "./traders";
@@ -207,6 +208,43 @@ export async function submitListing(ctx: AppContext, ownerId: string, id: string
   return (await getListing(ctx, id))!;
 }
 
+/** Publishes a listing with at least one photo and queues an informational estimate. */
+export async function publishListing(ctx: AppContext, ownerId: string, id: string): Promise<ListingRow> {
+  await withTx(ctx, async ({ trx }) => {
+    // Acquire SQLite's write lock before reading so concurrent publishes/edits cannot use a stale snapshot.
+    await trx.updateTable("listings").set((eb) => ({ version: eb.ref("version") }))
+      .where("id", "=", id).where("owner_id", "=", ownerId).execute();
+    const row = await trx.selectFrom("listings").selectAll().where("id", "=", id).executeTakeFirst();
+    if (!row || row.owner_id !== ownerId) throw notFound("Listing");
+    if (row.status === "published" || row.status === "reserved") return; // idempotent retry, even if a match was accepted meanwhile
+    if (row.status !== "draft") {
+      throw conflict("invalid_state", `A listing in status "${row.status}" cannot be published.`, { status: row.status });
+    }
+    const details = [row.title, row.description, row.brand, row.model, ...parseDefects(row).map((defect) => defect.description)]
+      .filter(Boolean).join("\n");
+    const prohibited = hardBlockReason(details);
+    if (prohibited) throw unprocessable("prohibited_item", `Listings of ${prohibited} are not allowed on SWAP.`);
+    const photo = await trx.selectFrom("media").select("id").where("listing_id", "=", id).where("kind", "=", "photo").executeTakeFirst();
+    if (!photo) throw unprocessable("photo_required", "Upload at least one photo before publishing.");
+
+    const now = iso(ctx);
+    const changed = n(await trx.updateTable("listings")
+      .set({ status: "published", published_at: now, updated_at: now })
+      .where("id", "=", id)
+      .where("owner_id", "=", ownerId)
+      .where("status", "=", "draft")
+      .where("version", "=", row.version)
+      .executeTakeFirst());
+    if (changed === 0) throw conflict("invalid_state", "The listing changed while it was being published. Reload and try again.");
+    await trx.insertInto("valuation_jobs").values({
+      id: newId(), listing_id: id, listing_version: row.version, status: "queued", attempts: 0,
+      run_after: now, last_error: null, created_at: now, updated_at: now,
+    }).onConflict((oc) => oc.doNothing()).execute();
+  });
+  await refreshMarketplace(ctx);
+  return (await getListing(ctx, id))!;
+}
+
 /**
  * The owner approves the estimate and publishes. Only valid for the valuation of the listing's current
  * version. The published value band is frozen from that valuation.
@@ -287,6 +325,7 @@ export async function withdrawListing(ctx: AppContext, ownerId: string, id: stri
     }
     await cancelOpenOffersTouching(tx, ctx, { listingIds: [id] }, "The item was withdrawn by its owner");
   });
+  await refreshMarketplace(ctx);
   return (await getListing(ctx, id))!;
 }
 
@@ -372,8 +411,8 @@ export async function viewListing(ctx: AppContext, viewerId: string, id: string)
   if (!row) throw notFound("Listing");
   if (row.owner_id === viewerId) return ownerView(ctx, row);
   if (row.status !== "published") throw notFound("Listing");
-  const [owner, media] = await Promise.all([getTraders(ctx, [row.owner_id]), loadMedia(ctx, [row.id])]);
-  return publicView(row, toPublicTrader(owner.get(row.owner_id)!), media.get(row.id) ?? []);
+  const [owner, media, statuses] = await Promise.all([getTraders(ctx, [row.owner_id]), loadMedia(ctx, [row.id]), estimateStatuses(ctx, [row])]);
+  return publicView(row, toPublicTrader(owner.get(row.owner_id)!), media.get(row.id) ?? [], statuses.get(row.id));
 }
 
 export async function browseListings(
@@ -402,10 +441,12 @@ export async function browseListings(
   }
   const rows = await query.execute();
   const page = rows.slice(0, q.limit);
-  const [owners, media] = await Promise.all([getTraders(ctx, page.map((r) => r.owner_id)), loadMedia(ctx, page.map((r) => r.id))]);
+  const [owners, media, statuses] = await Promise.all([
+    getTraders(ctx, page.map((r) => r.owner_id)), loadMedia(ctx, page.map((r) => r.id)), estimateStatuses(ctx, page),
+  ]);
   const last = page[page.length - 1];
   return {
-    items: page.map((r) => publicView(r, toPublicTrader(owners.get(r.owner_id)!), media.get(r.id) ?? [])),
+    items: page.map((r) => publicView(r, toPublicTrader(owners.get(r.owner_id)!), media.get(r.id) ?? [], statuses.get(r.id))),
     nextCursor: rows.length > q.limit && last ? `${last.published_at}~${last.id}` : null,
   };
 }

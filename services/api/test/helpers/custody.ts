@@ -2,7 +2,10 @@ import type { AppContext } from "../../src/context";
 import { custodyPilotSchema } from "../../src/config";
 import { consentToDelivery, type DeliveryConsent } from "../../src/services/delivery";
 import { setWants } from "../../src/services/listings";
-import { listOffersForTrader } from "../../src/services/offers";
+import { generateAllOptions } from "../../src/matching/engine";
+import { loadGraph } from "../../src/services/matching";
+import { createOfferFromOption, listOffersForTrader } from "../../src/services/offers";
+import { newId, iso } from "../../src/context";
 import { publish, trader } from "./fixtures";
 
 // Synthetic test fixtures only; production has no default fees, offices or tracking.
@@ -32,9 +35,22 @@ export async function sharedCustody(ctx: AppContext, tag = "") {
   const operator = await configurePilot(ctx, [A, B, C, D]);
   const [a1, b1, c1, d1] = await Promise.all([A, B, C, D].map((id, i) => publish(ctx, id, `test item ${i} ${tag}`, [100, 120]))) as [string, string, string, string];
   for (const [owner, listing, likes] of [[B, b1, [a1]], [C, c1, [a1]], [D, d1, [b1, c1]], [A, a1, [d1]]] as [string, string, string[]][]) await setWants(ctx, owner, listing, { likes, request: "" });
-  const offers = await listOffersForTrader(ctx, A, "open");
-  const withB = offers.find((o) => o.participants.some((p) => p.trader.id === B))!.id;
-  const withC = offers.find((o) => o.participants.some((p) => p.trader.id === C))!.id;
+  // Seed a pre-upgrade overlapping snapshot to keep reservation-race regressions meaningful.
+  // New creation must never produce this state; a separate test checks that invariant.
+  await ctx.db.updateTable("offers").set({ status: "canceled" }).where("id", "in", ctx.db.selectFrom("offer_participants").select("offer_id").where("trader_id", "=", A)).execute();
+  const { options } = generateAllOptions(await loadGraph(ctx), { ...ctx.config.match, minCycleLength: 3 });
+  const optionB = options.find((o) => o.participantIds.includes(B))!;
+  const optionC = options.find((o) => o.participantIds.includes(C))!;
+  const withB = (await createOfferFromOption(ctx, optionB))!;
+  const withC = newId();
+  const template = await ctx.db.selectFrom("offers").selectAll().where("id", "=", withB).executeTakeFirstOrThrow();
+  await ctx.db.insertInto("offers").values({ ...template, id: withC, signature: optionC.signature, created_at: new Date(Date.parse(template.created_at) + 1).toISOString() }).execute();
+  const receiverOf = new Map(optionC.legs.map((l) => [l.listingId, l.receiverId]));
+  await ctx.db.insertInto("offer_participants").values(optionC.legs.map((l, position) => ({
+    offer_id: withC, trader_id: l.receiverId, position, give_listing_id: l.receiverListingId, receive_listing_id: l.listingId,
+    give_to_id: receiverOf.get(l.receiverListingId)!, receive_from_id: l.giverId, receive_rank: l.receiverRank, value_gap: l.valueGap,
+    decision: "pending" as const, decided_at: null, handover_code: null, wrong_attempts: 0, received_at: null,
+  }))).execute();
   await consentEveryone(ctx, withB);
   await consentEveryone(ctx, withC);
   return { A, B, C, D, a1, b1, c1, d1, withB, withC, operator, accounts: [a!, b!, c!, d!] };

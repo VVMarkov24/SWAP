@@ -173,6 +173,7 @@ export interface NotificationsTable {
 }
 
 export interface Database {
+  trader_preferences: { trader_id: string; wants_json: string | null; courier_json: string | null; cooldown_until: string | null };
   custody_deliveries: { offer_id: string; version: number; state_json: string; updated_at: string };
   custody_events: { event_id: string; offer_id: string; actor_id: string | null; type: string; request_json: string; created_at: string };
   traders: TradersTable;

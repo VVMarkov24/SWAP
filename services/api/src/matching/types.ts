@@ -15,9 +15,10 @@ export type ValueBand = { mode: ValueBandMode; tolerance: number };
 export type MatchConfig = {
   /** Longest cycle considered (2..5 in the product). */
   maxCycleLength: number;
+  minCycleLength?: number;
   /** Cap on options returned per trader. */
   maxOptions: number;
-  /** false: cycles of 3+ are only returned when the trader has no 2-cycle. true: always appended after the 2-cycles. */
+  /** Retained for configuration compatibility; longer cycles are now always searched. */
   alwaysIncludeLonger: boolean;
   valueBand: ValueBand;
   /** Deterministic work limit (DFS edge visits) per search. Not a clock. */
