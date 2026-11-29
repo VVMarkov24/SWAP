@@ -24,7 +24,7 @@ import { accountInterests, courierProfileSchema, getAccountWants, getCourierProf
 import { refreshMarketplace, runForTrader } from "../services/matching";
 import { authenticate, createTrader, renameTrader, toPublicTrader, type TraderRow } from "../services/traders";
 import { installErrorHandler, parse } from "./errors";
-import { limitPerMinute } from "./rate-limit";
+import { configuredRateLimits, limitPerMinute } from "./rate-limit";
 import { allowedTypes, inferKind, maxBytes, removeStored, storeFile, type MediaKind } from "./upload";
 
 declare module "fastify" {
@@ -48,13 +48,10 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   installErrorHandler(app);
   await app.register(multipart, { limits: { fileSize: ctx.config.upload.maxVideoBytes, files: 1, fields: 10, parts: 12 } });
 
+  const enforceRouteLimits = configuredRateLimits(ctx.clock);
   const limitAuth = limitPerMinute(ctx.config.rateLimit.authPerMin, ctx.clock);
-  const limitAdminAuth = limitPerMinute(ctx.config.rateLimit.serviceAuthPerMin, ctx.clock);
-  const limitOperatorAuth = limitPerMinute(ctx.config.rateLimit.serviceAuthPerMin, ctx.clock);
   const limitDeletionReceipts = limitPerMinute(ctx.config.rateLimit.deletionReceiptsPerMin, ctx.clock);
   const limitAccountDeletions = limitPerMinute(ctx.config.rateLimit.accountDeletionsPerMin, ctx.clock);
-  const limitOperatorMedia = limitPerMinute(ctx.config.rateLimit.mediaPerMin, ctx.clock);
-  const limitTraderMedia = limitPerMinute(ctx.config.rateLimit.mediaPerMin, ctx.clock);
   const limitUploads = limitPerMinute(ctx.config.rateLimit.uploadsPerMin, ctx.clock);
   const limitSubmissions = limitPerMinute(ctx.config.rateLimit.submitPerMin, ctx.clock);
   const limitValuationReports = limitPerMinute(ctx.config.rateLimit.valuationReportsPerMin, ctx.clock);
@@ -84,39 +81,56 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) throw unauthorized();
   };
   const adminId = (req: FastifyRequest) => parse(idParam, (req.params as { id: string }).id);
-  await app.register(async (admin) => {
-    admin.addHook("onRequest", async (req) => {
-      limitAdminAuth(req.ip);
+  const adminOptions = {
+    config: { rateLimit: [{ scope: "admin-auth", max: ctx.config.rateLimit.serviceAuthPerMin, key: "ip" as const }] },
+    onRequest: async (req: FastifyRequest) => {
+      enforceRouteLimits(req, "admin-auth");
       serviceAuth(ctx.config.adminApiKey, req);
-    });
-    admin.get("/admin/valuation-reports", async (req) => ({ items: await listValuationReports(ctx, parse(valuationReportsQuerySchema, req.query)) }));
-    admin.get("/admin/reports", async (req) => {
+    },
+  };
+  const operatorOptions = {
+    config: { rateLimit: [{ scope: "operator-auth", max: ctx.config.rateLimit.serviceAuthPerMin, key: "ip" as const }] },
+    onRequest: async (req: FastifyRequest) => {
+      enforceRouteLimits(req, "operator-auth");
+      serviceAuth(ctx.config.operatorApiKey, req);
+      if (!ctx.config.operatorTraderId) throw unauthorized();
+    },
+  };
+  const operatorMediaOptions = {
+    config: { rateLimit: [
+      ...operatorOptions.config.rateLimit,
+      { scope: "operator-media", max: ctx.config.rateLimit.mediaPerMin, key: "ip" as const },
+    ] },
+    onRequest: operatorOptions.onRequest,
+  };
+  const traderMediaOptions = {
+    config: { rateLimit: [{ scope: "trader-media", max: ctx.config.rateLimit.mediaPerMin, key: "trader" as const }] },
+    onRequest: async (req: FastifyRequest) => enforceRouteLimits(req, "trader-media"),
+  };
+  await app.register(async (admin) => {
+    admin.get("/admin/valuation-reports", adminOptions, async (req) => ({ items: await listValuationReports(ctx, parse(valuationReportsQuerySchema, req.query)) }));
+    admin.get("/admin/reports", adminOptions, async (req) => {
       const { limit } = parse(z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).strict(), req.query);
       return { items: await ctx.db.selectFrom("safety_reports").selectAll().orderBy("created_at", "desc").limit(limit).execute() };
     });
-    admin.post("/admin/listings/:id/hide", async (req, reply) => {
+    admin.post("/admin/listings/:id/hide", adminOptions, async (req, reply) => {
       const body = parse(z.object({ hidden: z.boolean() }).strict(), req.body);
       await moderate(ctx, "listing", adminId(req), body.hidden);
       return reply.code(204).send();
     });
-    admin.post("/admin/traders/:id/suspend", async (req, reply) => {
+    admin.post("/admin/traders/:id/suspend", adminOptions, async (req, reply) => {
       const body = parse(z.object({ suspended: z.boolean() }).strict(), req.body);
       await moderate(ctx, "trader", adminId(req), body.suspended);
       return reply.code(204).send();
     });
   });
   await app.register(async (operator) => {
-    operator.addHook("onRequest", async (req) => {
-      limitOperatorAuth(req.ip);
-      serviceAuth(ctx.config.operatorApiKey, req);
-      if (!ctx.config.operatorTraderId) throw unauthorized();
-    });
-    operator.get("/admin/offers/:id/delivery", async (req) => operatorDelivery(ctx, ctx.config.operatorTraderId!, adminId(req)));
-    operator.post("/admin/offers/:id/delivery/events", async (req) => {
+    operator.get("/admin/offers/:id/delivery", operatorOptions, async (req) => operatorDelivery(ctx, ctx.config.operatorTraderId!, adminId(req)));
+    operator.post("/admin/offers/:id/delivery/events", operatorOptions, async (req) => {
       await deliveryEvent(ctx, ctx.config.operatorTraderId!, adminId(req), parse(deliveryEventSchema, req.body));
       return operatorDelivery(ctx, ctx.config.operatorTraderId!, adminId(req));
     });
-    operator.get("/admin/media/:id", { onRequest: async (req) => limitOperatorMedia(req.ip) }, async (req, reply) => {
+    operator.get("/admin/media/:id", operatorMediaOptions, async (req, reply) => {
       const m = await ctx.db.selectFrom("media").selectAll().where("id", "=", adminId(req)).executeTakeFirst();
       const active = m && await ctx.db.selectFrom("offer_participants").innerJoin("offers", "offers.id", "offer_participants.offer_id").select("offer_id").where("give_listing_id", "=", m.listing_id).where("offers.status", "=", "handover").executeTakeFirst();
       if (!m || !active) throw notFound("Custody media");
@@ -254,7 +268,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       await Promise.all(paths.map((path) => removeStored(ctx.config.uploadDir, path)));
       return reply.code(204).send();
     });
-    api.get("/media/:id", { onRequest: async (req) => limitTraderMedia(me(req)) }, async (req, reply) => {
+    api.get("/media/:id", traderMediaOptions, async (req, reply) => {
       const m = await ctx.db.selectFrom("media").selectAll().where("id", "=", idOf(req)).executeTakeFirst();
       const l = m && (await ctx.db.selectFrom("listings").select(["owner_id", "status"]).where("id", "=", m.listing_id).executeTakeFirst());
       if (!m || !l || (l.owner_id !== me(req) && l.status !== "published" && l.status !== "reserved")) throw notFound("Media");
