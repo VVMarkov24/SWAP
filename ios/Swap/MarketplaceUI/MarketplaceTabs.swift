@@ -61,6 +61,7 @@ struct MarketplaceTabs: View {
                 }
             }
             .onChange(of: navigation.tab) { _, tab in
+                store.setViewingMyItem(tab == .myItem)
                 if tab == .discover { navigation.tab = .wants }
             }
             .tint(Color.emerald)
@@ -82,6 +83,7 @@ struct MarketplaceTabs: View {
                 .presentationDragIndicator(.visible)
         }
         .onAppear {
+            store.setViewingMyItem(navigation.tab == .myItem)
             if UserDefaults.standard.bool(forKey: "swap.notifications.openSwaps") {
                 UserDefaults.standard.set(false, forKey: "swap.notifications.openSwaps")
                 navigation.tab = .swaps
@@ -91,6 +93,7 @@ struct MarketplaceTabs: View {
             UserDefaults.standard.set(false, forKey: "swap.notifications.openSwaps")
             navigation.tab = .swaps
         }
+        .onDisappear { store.setViewingMyItem(false) }
         .alert("SWAP", isPresented: Binding(
             get: { navigation.error != nil }, set: { if !$0 { navigation.error = nil } }
         )) {
