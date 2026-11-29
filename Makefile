@@ -2,7 +2,7 @@
 
 PROJECT     := ios/Swap.xcodeproj
 SCHEME      := Swap
-SIMULATOR   ?= iPhone 18 Pro
+SIMULATOR   ?= iPhone 17 Pro
 DESTINATION := platform=iOS Simulator,name=$(SIMULATOR)
 CORE        := ios/Packages/SwapCore
 DERIVED     := .build/DerivedData
@@ -27,7 +27,7 @@ build: ## Build the iOS app for the simulator
 test-ui: ## Run the end-to-end UI flows in the simulator
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED) test
 
-test: test-core build ## Engine tests + app build (what CI runs)
+test: test-core build ## Run engine tests + simulator app build locally
 
 clean: ## Remove build output
 	rm -rf .build $(CORE)/.build

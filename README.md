@@ -72,7 +72,7 @@ Nobody here can swap directly. SWAP finds the loop, everyone accepts, and each p
 
 ## Quick start
 
-**Requirements:** macOS with Xcode 26 or newer for the iOS app. The marketplace API also uses Node and pnpm.
+**Requirements:** macOS with Xcode 26 or newer for the iOS app. The marketplace API uses Node.js 22 or newer and pnpm 12.23.0 (the version pinned in `services/package.json`). `make build` targets the installed **iPhone 17 Pro** simulator by default; override it with `make build SIMULATOR="Device Name"`.
 
 ```bash
 git clone https://github.com/VVMarkov24/SWAP.git
@@ -101,7 +101,7 @@ In **Wants**, describe what you’d take or tap an example search, then choose *
 **Mystery gift** reveals an eligible item at a similar estimated value to your published offer. Review it before adding and saving it. Open any item’s details to see its estimate or use **Report estimate** to send a reason and optional suggested value for review.
 
 ```bash
-pnpm -C services install
+pnpm -C services install --frozen-lockfile
 pnpm -C services demo                       # offline demo with 14 labelled test traders
 pnpm -C services --filter @swap/api start   # http://127.0.0.1:8787
 ```

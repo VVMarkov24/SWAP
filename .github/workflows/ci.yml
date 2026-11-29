@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  services:
+    name: Services (typecheck and tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: services/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck all service packages
+        run: pnpm typecheck
+      - name: Test API and verifier
+        run: pnpm --filter @swap/api --filter @swap/verifier test
+
+  core:
+    name: iOS core and AI fixture checks
+    # The AI fixtures use an SDK API available in Xcode 27, not macos-latest's Xcode 26.
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run core tests
+        run: make test-core
+      - name: Run offline AI fixtures
+        run: make eval-ai
