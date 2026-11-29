@@ -7,7 +7,7 @@
 | UI, end to end | `SwapUITests/SwapFlowTests.swift` | **6** | `make test-ui` |
 | Build | Unsigned simulator build | — | `make build` |
 
-GitHub Actions runs the service typechecks plus API and verifier tests on Ubuntu, and `make test-core` plus `make eval-ai` on macOS for every pull request and push to `main`. Contracts currently has no test script, so CI typechecks it. CI does not build the iOS app or run UI tests because hosted simulator availability is not guaranteed. Locally, `make build` defaults to the installed **iPhone 17 Pro** simulator; override it with `make build SIMULATOR="Device Name"`. `make test-ui` remains a local simulator check.
+GitHub Actions runs the service typechecks plus API and verifier tests on Ubuntu, and `make test-core` plus `make eval-ai` on GitHub's standard `xcode-27` runner for every pull request and push to `main`; the AI fixture compiler needs an SDK API not present in Xcode 26. Contracts currently has no test script, so CI typechecks it. CI does not build the iOS app or run UI tests because hosted simulator availability is not guaranteed. Locally, `make build` defaults to the installed **iPhone 17 Pro** simulator; override it with `make build SIMULATOR="Device Name"`. `make test-ui` remains a local simulator check.
 
 ## UI flows
 

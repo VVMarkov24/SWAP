@@ -33,7 +33,10 @@ jobs:
 
   core:
     name: iOS core and AI fixture checks
-    runs-on: macos-latest
+    # The AI fixtures use an SDK API available in Xcode 27, not macos-latest's Xcode 26.
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: Run core tests
