@@ -15,6 +15,6 @@ await app.listen({ host: config.host, port: config.port });
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     scheduler.stop();
-    void app.close().then(() => process.exit(0));
+    void app.close().then(async () => { ctx.spendLedger?.close(); await ctx.db.destroy(); process.exit(0); });
   });
 }

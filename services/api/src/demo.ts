@@ -33,6 +33,8 @@ async function demo() {
       }
       const operator = await createTrader(ctx, { displayName: "SYNTHETIC demo operator", isTest: true });
       ctx.config.adminTraderIds.push(operator.trader.id);
+      ctx.config.operatorTraderId = operator.trader.id;
+      ctx.config.operatorApiKey = "synthetic-demo-operator-key-not-for-production";
       const people = [];
       for (const name of ["Ana", "Boris", "Dara"]) {
         const account = await createTrader(ctx, { displayName: `SYNTHETIC ${name}`, isTest: true });
@@ -59,8 +61,8 @@ async function demo() {
       }
       const operatorUrl = `/admin/offers/${offerId}/delivery`;
       async function event(body: Record<string, unknown>) {
-        const snapshot = await call<{ version: number }>(operator.token, { url: operatorUrl });
-        await call(operator.token, { method: "POST", url: `${operatorUrl}/events`, payload: { ...body, eventId: randomUUID(), expectedVersion: snapshot.version, note: "SYNTHETIC local demo evidence; no physical event occurred" } as DeliveryEvent });
+        const snapshot = await call<{ version: number }>(ctx.config.operatorApiKey!, { url: operatorUrl });
+        await call(ctx.config.operatorApiKey!, { method: "POST", url: `${operatorUrl}/events`, payload: { ...body, eventId: randomUUID(), expectedVersion: snapshot.version, note: "SYNTHETIC local demo evidence; no physical event occurred" } as DeliveryEvent });
       }
       await event({ type: "fees_approved", payments: people.map((p) => ({ traderId: p.trader.id, basis: "waived", reference: "SYNTHETIC demo waiver", amount: 0, currency: "EUR" })) });
       for (const p of people) {

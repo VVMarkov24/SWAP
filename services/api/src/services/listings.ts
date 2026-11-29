@@ -9,6 +9,7 @@ import { estimateStatuses, loadMedia, ownerView, parseDefects, publicView, type 
 import { refreshMarketplace } from "./matching";
 import { cancelOpenOffers, cancelOpenOffersTouching } from "./offers";
 import { getTraders, toPublicTrader } from "./traders";
+import { hiddenFrom, requireActive } from "./trust-policy";
 
 /**
  * Listing state machine (owner actions in caps, system in lower case).
@@ -72,7 +73,10 @@ export async function createListing(ctx: AppContext, ownerId: string, input: Cre
     submitted_at: null,
     published_at: null,
   };
-  await ctx.db.insertInto("listings").values(row).execute();
+  await withTx(ctx, async ({ trx }) => {
+    await trx.insertInto("listings").values(row).execute();
+    await requireActive(trx, ownerId);
+  });
   return row;
 }
 
@@ -410,7 +414,7 @@ export async function viewListing(ctx: AppContext, viewerId: string, id: string)
   const row = await getListing(ctx, id);
   if (!row) throw notFound("Listing");
   if (row.owner_id === viewerId) return ownerView(ctx, row);
-  if (row.status !== "published") throw notFound("Listing");
+  if (row.status !== "published" || await hiddenFrom(ctx.db, viewerId, row.owner_id, id)) throw notFound("Listing");
   const [owner, media, statuses] = await Promise.all([getTraders(ctx, [row.owner_id]), loadMedia(ctx, [row.id]), estimateStatuses(ctx, [row])]);
   return publicView(row, toPublicTrader(owner.get(row.owner_id)!), media.get(row.id) ?? [], statuses.get(row.id));
 }
@@ -425,6 +429,12 @@ export async function browseListings(
     .selectAll()
     .where("status", "=", "published")
     .where("owner_id", "!=", viewerId)
+    .where((eb) => eb.not(eb.exists(eb.selectFrom("trader_safety").select("trader_id").whereRef("trader_id", "=", "listings.owner_id").where("status", "!=", "active"))))
+    .where((eb) => eb.not(eb.exists(eb.selectFrom("listing_moderation").select("listing_id").whereRef("listing_id", "=", "listings.id").where("hidden", "=", 1))))
+    .where((eb) => eb.not(eb.exists(eb.selectFrom("trader_blocks").select("blocker_id").where((b) => b.or([
+      b.and([b("blocker_id", "=", viewerId), b("blocked_id", "=", b.ref("listings.owner_id"))]),
+      b.and([b("blocked_id", "=", viewerId), b("blocker_id", "=", b.ref("listings.owner_id"))]),
+    ])))))
     .orderBy("published_at", "desc")
     .orderBy("id", "desc")
     .limit(q.limit + 1);

@@ -13,6 +13,8 @@ export const TEST_OFFICE = { carrier: "test-carrier", officeId: "test-office", o
 export async function configurePilot(ctx: AppContext, ids: string[]) {
   const operator = await trader(ctx, "Test custody operator");
   ctx.config.adminTraderIds.push(operator.trader.id);
+  ctx.config.operatorTraderId = operator.trader.id;
+  ctx.config.operatorApiKey = "test-only-operator-service-key-00000000";
   ctx.config.custodyPilot = custodyPilotSchema.parse({
     staffed: true, traderIds: [...new Set([...(ctx.config.custodyPilot?.traderIds ?? []), ...ids])],
     version: "test-terms-1", custodian: "Synthetic custodian", operatingHours: "Synthetic staffed hours",

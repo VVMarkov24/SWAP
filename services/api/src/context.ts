@@ -19,6 +19,7 @@ export type AppContext = {
   db: Db;
   clock: Clock;
   provider: ValuationProvider;
+  spendLedger?: { close(): void };
   /** Wakes SSE streams after a commit. Never a source of truth: the notifications table is. */
   bus: EventEmitter;
   push: PushSink | null;

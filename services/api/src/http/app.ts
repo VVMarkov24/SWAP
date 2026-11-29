@@ -1,10 +1,13 @@
+import { timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { resolve } from "node:path";
 import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppContext } from "../context";
-import { newId } from "../context";
+import { newId, sha256 } from "../context";
+import { blockTrader, moderate, reportSafety, reportSchema, requestAccountDeletion } from "../services/trust";
+import { hiddenFrom } from "../services/trust-policy";
 import { AppError, badRequest, notFound, unauthorized, unprocessable } from "../errors";
 import {
   approveSchema, createListingSchema, deviceAuthSchema, handoverSchema, idParam, listQuerySchema,
@@ -40,6 +43,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   const app = Fastify({
     logger: ctx.config.logLevel === "silent" ? false : { level: ctx.config.logLevel, redact: ["req.headers.authorization"] },
     bodyLimit: 1024 * 1024,
+    trustProxy: ctx.config.trustedProxies.length ? ctx.config.trustedProxies : false,
   });
   installErrorHandler(app);
   await app.register(multipart, { limits: { fileSize: ctx.config.upload.maxVideoBytes, files: 1, fields: 10, parts: 12 } });
@@ -57,18 +61,98 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     return reply.code(201).send({ trader: toPublicTrader(trader), token });
   });
 
+  app.get("/account-deletions/:receipt", { logLevel: "silent" }, async (req, reply) => {
+    const receipt = parse(z.string().regex(/^[a-f0-9]{64}$/), (req.params as { receipt: string }).receipt);
+    const row = await ctx.db.selectFrom("account_deletion_requests").select("status").where("receipt_hash", "=", sha256(receipt)).executeTakeFirst();
+    if (!row) throw notFound("Deletion request");
+    return reply.header("cache-control", "no-store").header("x-content-type-options", "nosniff").type("application/json; charset=utf-8").send({ status: row.status });
+  });
+
+  const serviceAuth = (key: string | undefined, req: FastifyRequest) => {
+    const token = /^Bearer\s+(\S+)$/.exec(req.headers.authorization ?? "")?.[1];
+    if (!key || !token || !timingSafeEqual(Buffer.from(sha256(key), "hex"), Buffer.from(sha256(token), "hex"))) throw unauthorized();
+  };
+  const adminId = (req: FastifyRequest) => parse(idParam, (req.params as { id: string }).id);
+  await app.register(async (admin) => {
+    admin.addHook("onRequest", async (req) => serviceAuth(ctx.config.adminApiKey, req));
+    admin.get("/admin/valuation-reports", async (req) => ({ items: await listValuationReports(ctx, parse(valuationReportsQuerySchema, req.query)) }));
+    admin.get("/admin/reports", async (req) => {
+      const { limit } = parse(z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).strict(), req.query);
+      return { items: await ctx.db.selectFrom("safety_reports").selectAll().orderBy("created_at", "desc").limit(limit).execute() };
+    });
+    admin.post("/admin/listings/:id/hide", async (req, reply) => {
+      const body = parse(z.object({ hidden: z.boolean() }).strict(), req.body);
+      await moderate(ctx, "listing", adminId(req), body.hidden);
+      return reply.code(204).send();
+    });
+    admin.post("/admin/traders/:id/suspend", async (req, reply) => {
+      const body = parse(z.object({ suspended: z.boolean() }).strict(), req.body);
+      await moderate(ctx, "trader", adminId(req), body.suspended);
+      return reply.code(204).send();
+    });
+  });
+  await app.register(async (operator) => {
+    operator.addHook("onRequest", async (req) => {
+      serviceAuth(ctx.config.operatorApiKey, req);
+      if (!ctx.config.operatorTraderId) throw unauthorized();
+    });
+    operator.get("/admin/offers/:id/delivery", async (req) => operatorDelivery(ctx, ctx.config.operatorTraderId!, adminId(req)));
+    operator.post("/admin/offers/:id/delivery/events", async (req) => {
+      await deliveryEvent(ctx, ctx.config.operatorTraderId!, adminId(req), parse(deliveryEventSchema, req.body));
+      return operatorDelivery(ctx, ctx.config.operatorTraderId!, adminId(req));
+    });
+    operator.get("/admin/media/:id", async (req, reply) => {
+      const m = await ctx.db.selectFrom("media").selectAll().where("id", "=", adminId(req)).executeTakeFirst();
+      const active = m && await ctx.db.selectFrom("offer_participants").innerJoin("offers", "offers.id", "offer_participants.offer_id").select("offer_id").where("give_listing_id", "=", m.listing_id).where("offers.status", "=", "handover").executeTakeFirst();
+      if (!m || !active) throw notFound("Custody media");
+      return reply.header("content-type", m.mime_type).header("x-content-type-options", "nosniff").header("cache-control", "no-store").send(createReadStream(resolve(ctx.config.uploadDir, m.path)));
+    });
+  });
+
   // Everything below needs a device token and is scoped to that trader.
   await app.register(async (api) => {
     api.addHook("onRequest", async (req: FastifyRequest) => {
       const m = /^Bearer\s+(\S+)$/.exec(req.headers.authorization ?? "");
       const trader = m ? await authenticate(ctx, m[1]!) : undefined;
       if (!trader) throw unauthorized();
+      const state = await ctx.db.selectFrom("trader_safety").select("status").where("trader_id", "=", trader.id).executeTakeFirst();
+      if (state?.status === "deleted") throw unauthorized();
+      if (state && state.status !== "active") {
+        const route = req.routeOptions.url;
+        const safety = req.method === "DELETE" && route === "/me" || req.method === "GET" && ["/me", "/me/offers", "/offers/:id"].includes(route ?? "") || req.method === "POST" && ["/offers/:id/delivery/problem", "/offers/:id/delivery/acknowledge", "/offers/:id/cancel"].includes(route ?? "");
+        if (!safety) throw new AppError(403, state.status === "deletion_pending" ? "account_deletion_pending" : "account_suspended", "This account can only manage account deletion and existing deliveries. Contact the hub through your delivery problem action.");
+      }
       req.trader = trader;
     });
     const me = (req: FastifyRequest) => req.trader.id;
     const idOf = (req: FastifyRequest, key = "id") => parse(idParam, (req.params as Record<string, string>)[key]);
 
-    api.get("/me", async (req) => toPublicTrader(req.trader));
+    api.get("/me", async (req) => {
+      const state = await ctx.db.selectFrom("trader_safety").select("status").where("trader_id", "=", me(req)).executeTakeFirst();
+      return { ...toPublicTrader(req.trader), ...(state?.status === "deletion_pending" ? { deletionStatus: "pending" } : {}) };
+    });
+    api.delete("/me", async (req, reply) => {
+      parse(z.object({}).strict(), req.body ?? {});
+      const pending = await requestAccountDeletion(ctx, me(req));
+      return pending ? reply.code(202).send(pending) : reply.code(204).send();
+    });
+    api.post("/listings/:id/reports", { onRequest: async (req) => limitValuationReports(me(req)) }, async (req, reply) => {
+      const { reason } = parse(reportSchema, req.body);
+      return reply.code(202).send(await reportSafety(ctx, me(req), "listing", idOf(req), reason));
+    });
+    api.post("/traders/:id/reports", { onRequest: async (req) => limitValuationReports(me(req)) }, async (req, reply) => {
+      const { reason } = parse(reportSchema, req.body);
+      return reply.code(202).send(await reportSafety(ctx, me(req), "trader", idOf(req), reason));
+    });
+    api.put("/me/blocks/:id", async (req, reply) => {
+      parse(z.object({}).strict(), req.body ?? {});
+      await blockTrader(ctx, me(req), idOf(req));
+      return reply.code(204).send();
+    });
+    api.delete("/me/blocks/:id", async (req, reply) => {
+      await ctx.db.deleteFrom("trader_blocks").where("blocker_id", "=", me(req)).where("blocked_id", "=", idOf(req)).execute();
+      return reply.code(204).send();
+    });
     api.patch("/me", async (req) => {
       const { displayName } = parse(z.object({ displayName: z.string().trim().min(1).max(40) }).strict(), req.body);
       await renameTrader(ctx, me(req), displayName);
@@ -113,11 +197,6 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     api.post("/listings/:id/withdraw", async (req) => ownerView(ctx, await withdrawListing(ctx, me(req), idOf(req))));
     api.get("/listings/:id/wants", async (req) => getWants(ctx, me(req), idOf(req)));
     api.put("/listings/:id/wants", async (req) => setWants(ctx, me(req), idOf(req), parse(wantsSchema, req.body)));
-
-    api.get("/admin/valuation-reports", async (req) => {
-      if (!ctx.config.adminTraderIds.includes(me(req))) throw new AppError(403, "forbidden", "This account is not configured as an administrator.");
-      return { items: await listValuationReports(ctx, parse(valuationReportsQuerySchema, req.query)) };
-    });
 
     api.post("/listings/:id/media", { onRequest: async (req) => limitUploads(me(req)) }, async (req, reply) => {
       const listingId = idOf(req);
@@ -164,6 +243,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       const m = await ctx.db.selectFrom("media").selectAll().where("id", "=", idOf(req)).executeTakeFirst();
       const l = m && (await ctx.db.selectFrom("listings").select(["owner_id", "status"]).where("id", "=", m.listing_id).executeTakeFirst());
       if (!m || !l || (l.owner_id !== me(req) && l.status !== "published" && l.status !== "reserved")) throw notFound("Media");
+      if (await hiddenFrom(ctx.db, me(req), l.owner_id, m.listing_id)) throw notFound("Media");
       return reply
         .header("content-type", m.mime_type)
         .header("x-content-type-options", "nosniff")
@@ -191,11 +271,6 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       const { message } = parse(z.object({ message: z.string().trim().min(1).max(2000) }).strict(), req.body);
       await reportDeliveryProblem(ctx, me(req), idOf(req), message);
       return getOfferForTrader(ctx, me(req), idOf(req));
-    });
-    api.get("/admin/offers/:id/delivery", async (req) => operatorDelivery(ctx, me(req), idOf(req)));
-    api.post("/admin/offers/:id/delivery/events", async (req) => {
-      await deliveryEvent(ctx, me(req), idOf(req), parse(deliveryEventSchema, req.body));
-      return operatorDelivery(ctx, me(req), idOf(req));
     });
     api.post("/offers/:id/accept", async (req) => { await acceptOffer(ctx, me(req), idOf(req)); return getOfferForTrader(ctx, me(req), idOf(req)); });
     api.post("/offers/:id/decline", async (req) => {
