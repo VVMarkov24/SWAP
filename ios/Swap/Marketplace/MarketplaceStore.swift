@@ -23,7 +23,10 @@ final class MarketplaceStore {
     var errorMessage: String?
     var isLoading: Bool { activeOperations > 0 }
     var isConnected: Bool { trader != nil }
-    var hasBackgroundSessionIdentity: Bool { notificationTraderID != nil }
+    var hasBackgroundSessionIdentity: Bool {
+        guard let traderID = notificationTraderID else { return false }
+        return isSharedSessionCurrent(traderID: traderID, epoch: sharedSessionEpoch())
+    }
     private var activeOperations = 0
     private var refreshVersion = 0
     private var sessionVersion = 0
@@ -31,6 +34,8 @@ final class MarketplaceStore {
     private var pollingErrorMessage: String?
     private var lastSuccessfulSnapshotAt: Date?
     private var notificationTraderID: String?
+    private var offerSyncVersion = 0
+    private(set) var isViewingMyItem = false
     var hasMoreDiscover: Bool { nextDiscoverCursor != nil }
 
     init(baseURL: URL) { client = MarketplaceClient(baseURL: baseURL) }
@@ -39,15 +44,20 @@ final class MarketplaceStore {
     func restoreSession() async throws {
         try await activity {
             let version = sessionVersion
+            let startingEpoch = sharedSessionEpoch()
+            let startingTraderID = sharedTraderReference()
             let restored: MarketplaceTrader?
             do { restored = try await client.restoreSession() }
             catch let error as MarketplaceAPIError where error.status == 401 {
+                guard sessionVersion == version, sharedSessionEpoch() == startingEpoch,
+                      sharedTraderReference() == startingTraderID else { throw CancellationError() }
                 notificationTraderID = nil
                 persistTraderReference(nil)
                 MarketplaceBackgroundRefresh.shared.detach(self)
                 throw error
             }
-            guard version == sessionVersion else { throw CancellationError() }
+            guard version == sessionVersion, sharedSessionEpoch() == startingEpoch,
+                  sharedTraderReference() == startingTraderID else { throw CancellationError() }
             trader = restored
             notificationTraderID = restored?.id
             persistTraderReference(restored?.id)
@@ -68,18 +78,34 @@ final class MarketplaceStore {
     }
 
     func signOut() throws {
-        if let trader {
+        let signedOutTraderID = notificationTraderID ?? trader?.id
+        if let signedOutTraderID {
             let endpoint = baseURL
-            let traderID = trader.id
-            Task { await reminderCenter.cancelPending(baseURL: endpoint, traderID: traderID) }
+            let traderID = signedOutTraderID
+            let oldEpoch = sharedSessionEpoch()
+            sessionVersion += 1
+            refreshVersion += 1
+            offerSyncVersion += 1
+            let signedOutVersion = sessionVersion
+            Task {
+                await reminderCenter.cancelPending(baseURL: endpoint, traderID: traderID) {
+                    sessionVersion >= signedOutVersion
+                        && self.sharedTraderReference() != traderID
+                        && (oldEpoch == nil || self.sharedSessionEpoch() != oldEpoch)
+                }
+            }
+        } else {
+            sessionVersion += 1
+            refreshVersion += 1
+            offerSyncVersion += 1
         }
-        MarketplaceBackgroundRefresh.shared.detach(self)
-        try client.signOut()
-        sessionVersion += 1
-        refreshVersion += 1
+        let signOutError: Error?
+        do { try client.signOut(); signOutError = nil }
+        catch { signOutError = error }
         trader = nil
         notificationTraderID = nil
         persistTraderReference(nil)
+        MarketplaceBackgroundRefresh.shared.detach(self)
         myListings = []
         discover = []
         offers = []
@@ -92,7 +118,10 @@ final class MarketplaceStore {
         wantsSaveError = nil
         wantsSaving = false
         errorMessage = nil
+        if let signOutError { throw signOutError }
     }
+
+    func setViewingMyItem(_ isViewing: Bool) { isViewingMyItem = isViewing }
 
     func refresh() async throws {
         try await activity { try await loadSnapshot() }
@@ -109,23 +138,55 @@ final class MarketplaceStore {
             throw MarketplaceAPIError(status: 401, code: "session_missing", message: "Sign in to refresh marketplace offers.")
         }
         guard let traderID = notificationTraderID else { return }
+        let session = sessionVersion
+        offerSyncVersion += 1
+        let requestVersion = offerSyncVersion
+        guard let sharedEpoch = sharedSessionEpoch(),
+              isSharedSessionCurrent(traderID: traderID, epoch: sharedEpoch) else { throw CancellationError() }
         let latestOffers: [MarketplaceOffer]
         do { latestOffers = try await client.offers() }
         catch let error as MarketplaceAPIError where error.status == 401 {
-            try? client.signOut()
-            notificationTraderID = nil
-            persistTraderReference(nil)
+            guard sessionVersion == session, notificationTraderID == traderID,
+                  offerSyncVersion == requestVersion,
+                  isSharedSessionCurrent(traderID: traderID, epoch: sharedEpoch) else { throw CancellationError() }
+            try? signOut()
+            throw error
+        } catch {
+            guard sessionVersion == session, notificationTraderID == traderID,
+                  offerSyncVersion == requestVersion,
+                  isSharedSessionCurrent(traderID: traderID, epoch: sharedEpoch) else { throw CancellationError() }
             throw error
         }
+        guard sessionVersion == session, notificationTraderID == traderID,
+              offerSyncVersion == requestVersion,
+              isSharedSessionCurrent(traderID: traderID, epoch: sharedEpoch) else { throw CancellationError() }
         offers = latestOffers
         lastSuccessfulSnapshotAt = .now
-        await reminderCenter.synchronize(baseURL: baseURL, traderID: traderID, offers: offers)
+        await reminderCenter.synchronize(baseURL: baseURL, traderID: traderID, offers: offers) {
+            sessionVersion == session && notificationTraderID == traderID && offerSyncVersion == requestVersion
+                && isSharedSessionCurrent(traderID: traderID, epoch: sharedEpoch)
+        }
+        guard sessionVersion == session, notificationTraderID == traderID,
+              offerSyncVersion == requestVersion,
+              isSharedSessionCurrent(traderID: traderID, epoch: sharedEpoch) else { throw CancellationError() }
     }
 
     private func refreshOfferRemindersOnly() async throws {
         try await activity {
             try await refreshForBackground()
         }
+    }
+
+    private func refreshInProgressListings() async throws {
+        guard isViewingMyItem, let traderID = trader?.id else { return }
+        let session = sessionVersion
+        guard let epoch = sharedSessionEpoch(),
+              isSharedSessionCurrent(traderID: traderID, epoch: epoch) else { return }
+        let listings = try await client.myListings()
+        guard sessionVersion == session, trader?.id == traderID, isViewingMyItem,
+              isSharedSessionCurrent(traderID: traderID, epoch: epoch),
+              myListings.contains(where: { $0.status == "submitted" || $0.status == "valuating" || $0.estimateStatus == "pending" }) else { return }
+        myListings = listings
     }
 
     private func restoreBackgroundIdentity() -> Bool {
@@ -142,14 +203,42 @@ final class MarketplaceStore {
 
     private func persistTraderReference(_ traderID: String?) {
         let key = Self.traderReferenceKey(baseURL: baseURL)
-        if let traderID { UserDefaults.standard.set(traderID, forKey: key) }
-        else { UserDefaults.standard.removeObject(forKey: key) }
+        let epochKey = Self.sessionEpochKey(baseURL: baseURL)
+        if let traderID {
+            if UserDefaults.standard.string(forKey: key) != traderID || UserDefaults.standard.string(forKey: epochKey) == nil {
+                UserDefaults.standard.set(UUID().uuidString, forKey: epochKey)
+            }
+            UserDefaults.standard.set(traderID, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+            UserDefaults.standard.set(UUID().uuidString, forKey: epochKey)
+        }
+    }
+
+    private func sharedSessionEpoch() -> String? {
+        UserDefaults.standard.string(forKey: Self.sessionEpochKey(baseURL: baseURL))
+    }
+
+    private func sharedTraderReference() -> String? {
+        UserDefaults.standard.string(forKey: Self.traderReferenceKey(baseURL: baseURL))
+    }
+
+    private func isSharedSessionCurrent(traderID: String, epoch: String?) -> Bool {
+        guard let epoch else { return false }
+        return UserDefaults.standard.string(forKey: Self.traderReferenceKey(baseURL: baseURL)) == traderID
+            && sharedSessionEpoch() == epoch
     }
 
     private static func traderReferenceKey(baseURL: URL) -> String {
-        let digest = SHA256.hash(data: Data(baseURL.absoluteString.lowercased().utf8))
+        let digest = SHA256.hash(data: Data(baseURL.absoluteString.utf8))
             .map { String(format: "%02x", $0) }.joined().prefix(20)
         return "swap.marketplace.trader.\(digest)"
+    }
+
+    private static func sessionEpochKey(baseURL: URL) -> String {
+        let digest = SHA256.hash(data: Data(baseURL.absoluteString.utf8))
+            .map { String(format: "%02x", $0) }.joined().prefix(20)
+        return "swap.marketplace.session-epoch.\(digest)"
     }
 
     /// Call from a view task so SwiftUI cancels polling when the marketplace leaves the screen.
@@ -159,9 +248,15 @@ final class MarketplaceStore {
                 try await Task.sleep(for: .seconds(60))
                 guard !Task.isCancelled, isConnected else { return }
                 try await refreshOfferRemindersOnly()
+                if isViewingMyItem,
+                   myListings.contains(where: { $0.status == "submitted" || $0.status == "valuating" || $0.estimateStatus == "pending" }) {
+                    try await refreshInProgressListings()
+                }
                 if let pollingErrorMessage, errorMessage == pollingErrorMessage { errorMessage = nil }
                 pollingErrorMessage = nil
-            } catch is CancellationError { return }
+            } catch is CancellationError {
+                if Task.isCancelled || !isConnected { return }
+            }
             catch {
                 if Task.isCancelled { return }
                 pollingErrorMessage = error.localizedDescription
@@ -303,11 +398,18 @@ final class MarketplaceStore {
                 guard revision == wantsSaveVersion, session == sessionVersion else { return }
                 wantsSaving = false
                 if !desired.likes.isEmpty, let trader {
+                    let traderID = trader.id
+                    let reminderVersion = offerSyncVersion
+                    let reminderEpoch = sharedSessionEpoch()
                     await reminderCenter.requestPermissionAfterFirstSavedPick(
                         baseURL: baseURL,
-                        traderID: trader.id,
+                        traderID: traderID,
                         offers: offers
-                    )
+                    ) {
+                        revision == wantsSaveVersion && session == sessionVersion
+                            && self.trader?.id == traderID && offerSyncVersion == reminderVersion
+                            && isSharedSessionCurrent(traderID: traderID, epoch: reminderEpoch)
+                    }
                 }
             } catch {
                 guard revision == wantsSaveVersion, session == sessionVersion else { return }
@@ -372,8 +474,14 @@ final class MarketplaceStore {
 
     private func loadSnapshot(refreshDiscover: Bool = true) async throws {
         guard isConnected else { return }
+        let session = sessionVersion
+        guard let expectedTraderID = trader?.id,
+              let sharedEpoch = sharedSessionEpoch(),
+              isSharedSessionCurrent(traderID: expectedTraderID, epoch: sharedEpoch) else { return }
         refreshVersion += 1
         let version = refreshVersion
+        offerSyncVersion += 1
+        let reminderVersion = offerSyncVersion
         let listings = try await client.myListings()
         var page: MarketplacePage<MarketplaceListing>?
         if refreshDiscover { page = try await client.discover() }
@@ -392,7 +500,9 @@ final class MarketplaceStore {
             accountWantsSupported = false
             savedWants = listings.first(where: { $0.wants != nil })?.wants
         }
-        guard version == refreshVersion, isConnected else { return }
+        guard version == refreshVersion, session == sessionVersion, isConnected,
+              trader?.id == expectedTraderID,
+              isSharedSessionCurrent(traderID: expectedTraderID, epoch: sharedEpoch) else { return }
         myListings = listings
         if let savedWants, wantsRevision == wantsSaveVersion, !wantsSaving, wantsSaveError == nil { accountWants = savedWants }
         interests = incomingInterests
@@ -401,12 +511,17 @@ final class MarketplaceStore {
             discover = page.items
             nextDiscoverCursor = page.nextCursor
         }
-        offers = swaps
+        let shouldUpdateOffers = offerSyncVersion == reminderVersion
+        if shouldUpdateOffers { offers = swaps }
         let known = Set(notifications.map(\.id))
         notifications = (notifications + updates.filter { !known.contains($0.id) }).sorted { $0.id > $1.id }
         lastSuccessfulSnapshotAt = .now
-        if let trader {
-            await reminderCenter.synchronize(baseURL: baseURL, traderID: trader.id, offers: offers)
+        if shouldUpdateOffers, let trader {
+            let traderID = trader.id
+            await reminderCenter.synchronize(baseURL: baseURL, traderID: traderID, offers: offers) {
+                sessionVersion == session && offerSyncVersion == reminderVersion && self.trader?.id == traderID
+                    && isSharedSessionCurrent(traderID: traderID, epoch: sharedEpoch)
+            }
         }
     }
 

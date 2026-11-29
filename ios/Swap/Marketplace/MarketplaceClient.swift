@@ -34,8 +34,11 @@ final class MarketplaceClient {
     func restoreSession() async throws -> MarketplaceTrader? {
         token = try tokenStore.load(endpoint: baseURL)
         guard token != nil else { return nil }
+        let restoringToken = token
         do { return try await me() }
         catch let error as MarketplaceAPIError where error.status == 401 {
+            guard token == restoringToken,
+                  try tokenStore.load(endpoint: baseURL) == restoringToken else { throw CancellationError() }
             try signOut()
             throw error
         }

@@ -55,7 +55,7 @@ final class MarketplaceBackgroundRefresh: NSObject, UIApplicationDelegate, UNUse
     }
 
     func detach(_ store: MarketplaceStore) {
-        guard self.store === store else { return }
+        guard self.store === store || self.store?.hasBackgroundSessionIdentity != true else { return }
         self.store = nil
         hasSavedSession = false
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskIdentifier)
@@ -75,7 +75,7 @@ final class MarketplaceBackgroundRefresh: NSObject, UIApplicationDelegate, UNUse
     }
 
     private func handle(_ task: BGAppRefreshTask) {
-        let activeStore = store ?? makeColdLaunchStore()
+        let activeStore = (store?.hasBackgroundSessionIdentity == true ? store : nil) ?? makeColdLaunchStore()
         var refresh: Task<Void, Never>?
         task.expirationHandler = { refresh?.cancel() }
         refresh = Task { @MainActor [weak self] in
@@ -87,27 +87,37 @@ final class MarketplaceBackgroundRefresh: NSObject, UIApplicationDelegate, UNUse
             }
             do {
                 try await activeStore.refreshForBackground()
-                self?.store = activeStore
-                self?.hasSavedSession = activeStore.hasBackgroundSessionIdentity
+                self?.finishRefresh(using: activeStore)
                 UserDefaults.standard.set(0, forKey: self?.retryKey ?? "swap.marketplace.background-refresh.failures")
-                self?.scheduleNextRefresh()
                 task.setTaskCompleted(success: !Task.isCancelled)
             } catch {
                 UserDefaults.standard.set(
                     UserDefaults.standard.integer(forKey: self?.retryKey ?? "swap.marketplace.background-refresh.failures") + 1,
                     forKey: self?.retryKey ?? "swap.marketplace.background-refresh.failures"
                 )
-                if activeStore.hasBackgroundSessionIdentity {
-                    self?.store = activeStore
-                    self?.hasSavedSession = true
-                    self?.scheduleNextRefresh()
-                } else {
-                    self?.hasSavedSession = false
-                    BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskIdentifier)
-                }
+                self?.finishRefresh(using: activeStore)
                 task.setTaskCompleted(success: false)
             }
         }
+    }
+
+    private func finishRefresh(using attemptedStore: MarketplaceStore) {
+        if let attachedStore = store, attachedStore !== attemptedStore, attachedStore.hasBackgroundSessionIdentity {
+            hasSavedSession = true
+            scheduleNextRefresh()
+            return
+        }
+        guard attemptedStore.hasBackgroundSessionIdentity else {
+            if store === attemptedStore || store?.hasBackgroundSessionIdentity != true {
+                store = nil
+                hasSavedSession = false
+                BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskIdentifier)
+            }
+            return
+        }
+        store = attemptedStore
+        hasSavedSession = true
+        scheduleNextRefresh()
     }
 
     private func makeColdLaunchStore() -> MarketplaceStore? {
