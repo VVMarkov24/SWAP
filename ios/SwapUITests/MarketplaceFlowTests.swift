@@ -149,9 +149,16 @@ final class MarketplaceFlowTests: XCTestCase {
         attachScreen(app, name: "Wants saved without an item")
         app.terminate()
         app.launch()
-        XCTAssertTrue(wants.waitForExistence(timeout: 20))
-        wants.tap()
-        XCTAssertTrue(savedPick.waitForExistence(timeout: 15), app.debugDescription)
+        let restoredHome = app.staticTexts["You’ve found something you like"]
+        XCTAssertTrue(restoredHome.waitForExistence(timeout: 20), app.debugDescription)
+        let freshWants = app.tabBars.buttons.matching(NSPredicate(format: "label == %@", "Wants")).firstMatch
+        XCTAssertTrue(freshWants.waitForExistence(timeout: 10))
+        XCTAssertTrue(freshWants.isHittable, app.debugDescription)
+        freshWants.tap()
+        XCTAssertTrue(freshWants.isSelected, app.debugDescription)
+        XCTAssertTrue(app.textFields["market-wants-request"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Change ranking for " + target].waitForExistence(timeout: 15), app.debugDescription)
+        attachScreen(app, name: "Restored picks after fresh Wants locator")
     }
 
     func testConnectAndSaveServerDraft() throws {
