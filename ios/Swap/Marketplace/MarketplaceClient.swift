@@ -41,6 +41,11 @@ final class MarketplaceClient {
         }
     }
 
+    func restoreSavedToken() throws -> Bool {
+        token = try tokenStore.load(endpoint: baseURL)
+        return token != nil
+    }
+
     func connect(displayName: String? = nil) async throws -> MarketplaceTrader {
         if token != nil { return try await me() }
         if let existing = try await restoreSession() { return existing }

@@ -81,6 +81,16 @@ struct MarketplaceTabs: View {
                 .environment(navigation)
                 .presentationDragIndicator(.visible)
         }
+        .onAppear {
+            if UserDefaults.standard.bool(forKey: "swap.notifications.openSwaps") {
+                UserDefaults.standard.set(false, forKey: "swap.notifications.openSwaps")
+                navigation.tab = .swaps
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .swapOpenSwaps)) { _ in
+            UserDefaults.standard.set(false, forKey: "swap.notifications.openSwaps")
+            navigation.tab = .swaps
+        }
         .alert("SWAP", isPresented: Binding(
             get: { navigation.error != nil }, set: { if !$0 { navigation.error = nil } }
         )) {
