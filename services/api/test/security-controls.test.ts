@@ -1,5 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
+import Fastify from "fastify";
+import { configuredRateLimits } from "../src/http/rate-limit";
 import type { AppContext } from "../src/context";
 import { buildApp } from "../src/http/app";
 import { acceptOffer } from "../src/services/offers";
@@ -104,5 +106,62 @@ describe("C7 defensive service controls", () => {
     expect(Object.hasOwn(after.parcels, s.A)).toBe(true);
     const stored = await ctx.db.selectFrom("custody_deliveries").select("state_json").where("offer_id", "=", s.withB).executeTakeFirstOrThrow();
     expect(JSON.parse(stored.state_json).parcels).toEqual(after.parcels);
+  });
+});
+
+
+describe("executable Fastify rate-limit policies", () => {
+  it("reads route max/scope/caller settings and shares aligned custom-clock windows across routes", async () => {
+    const app = Fastify({ logger: false });
+    let now = new Date("2026-01-01T12:00:59.500Z");
+    const enforce = configuredRateLimits(() => now);
+    const shared = {
+      config: { rateLimit: [{ scope: "shared", max: 2, key: "ip" as const }] },
+      onRequest: async (req: import("fastify").FastifyRequest) => enforce(req),
+    };
+    app.get("/first", shared, async () => ({ ok: true }));
+    app.get("/second", shared, async () => ({ ok: true }));
+    app.get("/separate", {
+      config: { rateLimit: [{ scope: "separate", max: 1, key: "ip" }] },
+      onRequest: async (req) => enforce(req),
+    }, async () => ({ ok: true }));
+    try {
+      expect((await app.inject({ url: "/first" })).statusCode).toBe(200);
+      expect((await app.inject({ url: "/second" })).statusCode).toBe(200);
+      expect((await app.inject({ url: "/first" })).statusCode).toBe(429);
+      expect((await app.inject({ url: "/separate" })).statusCode).toBe(200);
+      expect((await app.inject({ url: "/separate" })).statusCode).toBe(429);
+      expect((await app.inject({ url: "/first", remoteAddress: "192.0.2.2" })).statusCode).toBe(200);
+      now = new Date("2026-01-01T12:01:00.000Z");
+      expect((await app.inject({ url: "/first" })).statusCode).toBe(200);
+      expect((await app.inject({ url: "/separate" })).statusCode).toBe(200);
+    } finally { await app.close(); }
+  });
+
+  it("fails closed before the handler when a required service policy is absent", async () => {
+    const app = Fastify({ logger: false }); const enforce = configuredRateLimits(() => new Date());
+    let handled = 0;
+    app.get("/missing-policy", { onRequest: async (req) => enforce(req, "required") }, async () => { handled++; });
+    app.get("/missing-scope", {
+      config: { rateLimit: [{ scope: "other", max: 5, key: "ip" }] },
+      onRequest: async (req) => enforce(req, "required"),
+    }, async () => { handled++; });
+    try {
+      expect((await app.inject({ url: "/missing-policy" })).statusCode).toBe(500);
+      expect((await app.inject({ url: "/missing-scope" })).statusCode).toBe(500);
+      expect(handled).toBe(0);
+    } finally { await app.close(); }
+  });
+
+  it("rejects incompatible scope definitions rather than silently accepting a weaker route cap", async () => {
+    const app = Fastify({ logger: false }); const enforce = configuredRateLimits(() => new Date());
+    for (const max of [1, 2]) app.get(`/max-${max}`, {
+      config: { rateLimit: [{ scope: "shared", max, key: "ip" }] },
+      onRequest: async (req) => enforce(req),
+    }, async () => ({ ok: true }));
+    try {
+      expect((await app.inject({ url: "/max-1" })).statusCode).toBe(200);
+      expect((await app.inject({ url: "/max-2" })).statusCode).toBe(500);
+    } finally { await app.close(); }
   });
 });
